@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Oncoming Me</title>
+<meta name="claude:search" content="Oncoming Me is a 3D arcade racing game played in the browser. You drive eight laps of a seaside expressway from dawn to night, and every lap you finish comes back at you as oncoming traffic on the exact line you drove. Dodge your past selves, play chicken for boost and beat the clock. Low-poly racer, time trial, driving game, ghost racing.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@600;800;900&display=swap">
+<style>
+:root{color-scheme:dark;--sign:#0a4a9e;--deep:#062a5e;--white:#fff;--go:#ffd21f}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;overflow:hidden;background:#0a4a9e;color:#fff;font:600 17px/1.4 Overpass,"Highway Gothic","Arial Narrow",Arial,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+[hidden]{display:none!important}
+.sign{background:var(--sign);border:3px solid #fff;border-radius:12px;box-shadow:0 0 0 3px var(--sign)}
+button{font:800 20px/1 Overpass,Arial,sans-serif;color:#10131a;background:var(--go);border:0;border-radius:10px;min-height:52px;padding:4px 26px 0;cursor:pointer}
+button:hover{background:#ffe06a}button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+button.quiet{background:none;color:#fff;border:2px solid #fff}button.quiet:hover{background:#fff3}
+#hud{position:fixed;inset:0;pointer-events:none;padding:max(14px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+#clock{position:absolute;padding:8px 14px 5px;line-height:1.1}
+#clock b{display:block;font:900 30px/1.1 Overpass,Arial,sans-serif;font-variant-numeric:tabular-nums}
+#clock span{font-size:15px}
+#delta{display:inline-block;margin-top:9px;font-weight:800;font-variant-numeric:tabular-nums;text-shadow:0 1px 4px #000a}
+#tools{position:absolute;right:max(16px,env(safe-area-inset-right));display:flex;gap:8px;pointer-events:auto}
+#tools button{min-height:44px;min-width:44px;padding:3px 12px 0;font-size:15px;background:#062a5ecc;color:#fff}
+#laps{position:absolute;left:50%;transform:translateX(-50%);display:flex;gap:5px;top:max(20px,env(safe-area-inset-top))}
+#laps i{width:26px;height:12px;border-radius:4px;background:#062a5e99;border:2px solid #fff8}
+#laps i.on{border-color:#fff}#laps i.now{animation:p 1s infinite alternate}@keyframes p{to{opacity:.35}}
+#meter{position:absolute;left:50%;bottom:max(22px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(340px,40vw);text-align:center;text-shadow:0 1px 4px #000a}
+#meter div{height:16px;border-radius:8px;background:#062a5ecc;border:2px solid #fff;overflow:hidden}
+#fill{display:block;height:100%;width:100%;transform-origin:0 0;transform:scaleX(0);background:var(--go)}
+#meter.hot div{box-shadow:0 0 0 4px var(--go)}
+#speed{font:900 34px/1.1 Overpass,Arial,sans-serif;font-variant-numeric:tabular-nums}#speed small{font-size:16px}
+#say{position:absolute;left:0;right:0;top:19%;text-align:center;font:900 clamp(24px,4.6vw,46px)/1.1 Overpass,Arial,sans-serif;text-shadow:0 2px 0 #062a5e,0 2px 14px #062a5ecc;opacity:0;transition:opacity .2s;padding:0 20px}
+#say.on{opacity:1}#say small{display:block;font-size:max(17px,.5em);font-weight:800;margin-top:4px}
+#count{position:absolute;left:0;right:0;top:27%;text-align:center;font:900 120px/1 Overpass,Arial,sans-serif;text-shadow:0 5px 0 #062a5e}
+.panel{position:fixed;z-index:3;padding:clamp(18px,3vw,30px);left:max(5vw,16px);max-width:min(500px,calc(100vw - 32px))}
+#title{bottom:max(5vh,20px)}
+h1{font:900 clamp(38px,7vw,58px)/1 Overpass,Arial,sans-serif;margin:0 0 10px;letter-spacing:-.02em}
+h2{font:900 34px/1.05 Overpass,Arial,sans-serif;margin:0 0 8px}
+p{margin:0 0 14px}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;margin:0 0 18px;font-size:16px}.keys dt{font-weight:800}.keys dd{margin:0}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+#end{top:50%;transform:translateY(-50%);width:480px;max-height:calc(100vh - 24px);overflow:auto;touch-action:pan-y}
+#total{font:900 62px/1 Overpass,Arial,sans-serif;font-variant-numeric:tabular-nums}
+#bars{display:grid;gap:4px;margin:12px 0 16px;font-size:15px;font-variant-numeric:tabular-nums}
+#bars div{display:grid;grid-template-columns:48px 1fr 50px;gap:8px;align-items:center}#bars i{display:block;height:13px;border-radius:3px}
+#pause{top:50%;left:50%;transform:translate(-50%,-50%);width:340px}
+#pad,#acts{position:fixed;bottom:max(18px,env(safe-area-inset-bottom));z-index:2;display:none;touch-action:none}
+.touch #pad{display:flex;justify-content:space-between;align-items:center;left:max(14px,env(safe-area-inset-left));width:min(200px,44vw);height:92px;border-radius:46px;background:#062a5e99;border:3px solid #fffb;padding:0 20px}
+#pad svg{width:34px;pointer-events:none}
+.touch #acts{display:flex;gap:10px;right:max(14px,env(safe-area-inset-right))}
+#acts span{width:82px;height:82px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:17px;padding-top:3px;background:#062a5e99;border:3px solid #fffb}
+#acts .dn,#pad.dn{background:#0a4a9e}#acts #tb{background:#ffd21fdd;color:#10131a}
+.touch #meter{bottom:122px}.touch .kb{display:none}body:not(.touch) .tc{display:none}
+@media(max-width:640px){#laps{top:104px;left:16px;transform:none}#laps i{width:20px}#delta{margin-top:30px}#acts span{width:72px;height:72px}#say{top:24%}}
+@media(max-height:480px){.touch #meter{bottom:18px;width:26vw}.panel{padding:14px 20px}#title{bottom:12px}h1{font-size:34px;margin-bottom:4px}p{margin-bottom:8px}.keys{margin-bottom:10px;font-size:15px}#total{font-size:40px}#bars{grid-template-columns:1fr 1fr;gap:1px 18px;margin:6px 0 10px}#say{top:16%}}
+@media(max-aspect-ratio:1/1){#end{top:auto;bottom:max(4vh,16px);transform:none}}
+@media(prefers-reduced-motion:reduce){#laps i.now{animation:none}}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Oncoming Me racing game"></canvas>
+<div id="hud" hidden>
+  <div id="clock" class="sign"><span id="hour">Lap 1 of 8</span><b id="time">0:00.0</b></div>
+  <div id="laps"></div>
+  <div id="tools"><button id="bmute" aria-label="Mute sound">Mute</button><button id="bpause">Pause</button></div>
+  <div id="say"></div><div id="count"></div>
+  <div id="meter"><span id="speed">0 <small>km/h</small></span><div><i id="fill"></i></div></div>
+</div>
+<div id="pad" hidden><svg viewBox="0 0 24 24" fill="#fff"><path d="M17 3v18L4 12z"/></svg><svg viewBox="0 0 24 24" fill="#fff"><path d="M7 3v18l13-9z"/></svg></div>
+<div id="acts" hidden><span id="ts">Slide</span><span id="tb">Boost</span></div>
+<section id="title" class="panel sign">
+  <h1>Oncoming Me</h1>
+  <p>Eight laps, dawn to night. Every lap you finish turns around and drives back at you, on the exact line you took.</p>
+  <dl class="keys kb"><dt>← →</dt><dd>Steer (the gas is automatic)</dd><dt>↓</dt><dd>Slide through tight corners</dd><dt>Space</dt><dd>Boost. Near misses fill it</dd></dl>
+  <dl class="keys tc"><dt>Left thumb</dt><dd>Steer (the gas is automatic)</dd><dt>Right thumb</dt><dd>Slide in corners, or boost. Near misses fill it</dd></dl>
+  <div class="row"><button id="go">Drive</button><span id="best"></span></div>
+</section>
+<section id="end" class="panel sign" hidden>
+  <h2 id="verdict"></h2><div id="total"></div><p id="note" style="margin:6px 0 0"></p><div id="bars"></div>
+  <div class="row"><button id="again">Drive again</button><span class="kb">or press R</span></div>
+</section>
+<section id="pause" class="panel sign" hidden><h2>Paused</h2><p class="kb">R restarts at any time. M mutes.</p><div class="row"><button id="resume">Resume</button><button id="restart" class="quiet">Restart</button></div></section>
+<script src="three.iife.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
