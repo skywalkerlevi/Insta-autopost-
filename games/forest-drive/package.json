@@ -1,0 +1,24 @@
+{
+  "name": "forest-drive",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Forest Drive: Off-Road Adventure. A 3D off-road forest driving simulator.",
+  "scripts": {
+    "assets": "node tools/pack-assets.mjs",
+    "build": "node tools/build.mjs",
+    "dev": "node tools/build.mjs --serve"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@fontsource/saira-condensed": "^6.0.1",
+    "@gltf-transform/core": "^4.4.2",
+    "@gltf-transform/extensions": "^4.4.2",
+    "@gltf-transform/functions": "^4.4.2",
+    "esbuild": "^0.27.0",
+    "meshoptimizer": "^1.3.0",
+    "sharp": "^0.35.6"
+  }
+}

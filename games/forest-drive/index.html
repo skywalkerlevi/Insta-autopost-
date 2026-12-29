@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Forest Drive</title>
+<meta name="claude:search" content="Forest Drive is a realistic 3D off-road driving game played in the browser. The player drives an orange 4x4 freely through one large map of forest, mountain trail, river ford, muddy bog and open meadow, in sun, cloud, rain or fog, by day or night. Three optional timed trials and hidden places to find. Keyboard, gamepad and touch controls. Also known as a 4x4 simulator, SUV or mud driving game.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0b0f0d">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="loading">
+<canvas id="view" aria-label="Forest Drive game view"></canvas>
+
+<div id="load" role="status"><p class="mark">Forest Drive</p><div class="bar"><i id="loadBar"></i></div><p id="loadText">Reading the map</p></div>
+
+<main id="menu" class="screen">
+  <header><h1>Forest <br>Drive</h1><p>Off-road adventure</p></header>
+  <nav aria-label="Main menu">
+    <button class="go" data-act="start">Start driving</button>
+    <button data-act="tab:graphics">Graphics</button><button data-act="tab:audio">Audio</button><button data-act="tab:weather">Weather</button><button data-act="tab:time">Time of day</button><button data-act="tab:controls">Controls</button>
+  </nav>
+  <p id="menuBest"></p>
+</main>
+
+<section id="pause" class="screen" aria-label="Paused">
+  <header><h2>Paused</h2><p id="pauseInfo"></p></header>
+  <nav aria-label="Pause menu">
+    <button class="go" data-act="resume">Resume</button>
+    <button data-act="tab:map">Map</button><button data-act="tab:graphics">Graphics</button><button data-act="tab:audio">Audio</button><button data-act="tab:weather">Weather</button><button data-act="tab:time">Time of day</button><button data-act="tab:controls">Controls</button><button data-act="restart">Restart drive</button><button data-act="quit">Main menu</button>
+  </nav>
+</section>
+
+<section id="panel" aria-label="Settings"><div class="tabs" role="tablist"></div><div class="body"></div><button class="close" data-act="close">Done</button></section>
+
+<div id="hud" aria-hidden="true">
+  <canvas id="map" width="320" height="320"></canvas>
+  <div id="compass"><canvas width="560" height="60"></canvas></div>
+  <div id="where"><b id="zone"></b><span id="odo"></span></div>
+  <div id="trial"><b id="trialTime"></b><span id="trialInfo"></span></div>
+  <div id="dial"><canvas width="520" height="520"></canvas><div class="read"><b id="kmh">0</b><small>km/h</small></div><div id="gear">N</div></div>
+  <div id="state"><span id="surf"></span><span id="lamp" title="Headlights"><svg viewBox="0 0 24 24"><path d="M10 5c-5 0-7 3.5-7 7s2 7 7 7c1.5-4 1.5-10 0-14zM14 7l7-1.5M14.5 10.5h7M14.5 14h7M14 17.5l7 1.5" /></svg></span><span id="cond"><i></i></span></div>
+</div>
+<div id="toast" role="status"></div>
+<div id="hint"></div>
+<button id="pauseBtn" data-act="pause" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+
+<div id="touch">
+  <div class="steer"><button data-hold="left" data-group="s" aria-label="Steer left"><svg viewBox="0 0 24 24"><path d="M15 4l-8 8 8 8"/></svg></button><button data-hold="right" data-group="s" aria-label="Steer right"><svg viewBox="0 0 24 24"><path d="M9 4l8 8-8 8"/></svg></button></div>
+  <div class="pedals"><button data-hold="hand" class="hb" aria-label="Handbrake">Hand<br>brake</button><button data-hold="down" data-group="p" class="br" aria-label="Brake and reverse">Brake</button><button data-hold="up" data-group="p" class="th" aria-label="Accelerate">Drive</button></div>
+  <div class="taps"><button data-tap="camera" aria-label="Change camera"><svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3zM12 10.5a3 3 0 100 6 3 3 0 000-6z"/></svg></button><button data-tap="lights" aria-label="Headlights"><svg viewBox="0 0 24 24"><path d="M10 5c-5 0-7 3.5-7 7s2 7 7 7c1.5-4 1.5-10 0-14zM14 7l7-1.5M14.5 10.5h7M14.5 14h7M14 17.5l7 1.5"/></svg></button><button data-tap="reset" aria-label="Reset vehicle"><svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 107-7H7M10 2L7 5l3 3"/></svg></button></div>
+</div>
+<div id="rotate"><p>Turn your phone sideways for the best view</p><button data-act="dismissRotate">Drive like this</button></div>
+<script src="assets.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
