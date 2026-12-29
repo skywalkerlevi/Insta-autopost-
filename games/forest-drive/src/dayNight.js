@@ -1,7 +1,8 @@
 // Sun, moon, sky dome, clouds, stars and the light they throw on everything.
 import * as T from 'three';
 import { clamp, lerp, smooth, mod } from './util.js';
-import { U, FOG_GLSL } from './shading.js';
+import { U, LITE } from './shading.js';
+import { LF, liteUniforms } from './lite.js';
 
 /* hour, zenith, horizon, sun colour, sun strength, ambient sky, ambient strength, stars, exposure */
 const KEY = [
@@ -58,12 +59,34 @@ void main(){
   #include <colorspace_fragment>
 }`;
 
+/* the same sky with its clouds read from the noise texture */
+const SKY_LITE = /* glsl */`${LF}
+varying highp vec3 vD;uniform highp vec3 uHor,uSunC,uMoonDir,uCloudL,uCloudD;uniform highp float uCov,uStars,uOver,uGround,uFogW,uHalo;
+float fb(highp vec2 p){return texture2D(tNz,p*.125).a;}
+void main(){
+  highp vec3 d=normalize(vD);float y=max(d.y,0.);highp float sd=clamp(dot(d,uSunDir),0.,1.);
+  vec3 c=mix(uHor,uZen,1.-pow(1.-y,3.2));c+=uSunC*(pow(sd,8.)*.16+pow(sd,60.)*.35)*(1.-uOver)*(.4+exp(-y*7.));
+  c=mix(c,vec3(dot(c,vec3(.3,.5,.2)))*vec3(.95,1.,1.06),uOver*.85);
+  if(d.y>.015){
+    highp vec2 q=d.xz/(d.y+.13);
+    if(uStars>.02){highp vec2 s=q*70.,id=floor(s);float r=fdHash(id);vec2 o=fract(s)-.5-(vec2(fdHash(id+7.),fdHash(id+13.))-.5)*.7;
+      if(r>.93)c+=uStars*smoothstep(.11,.0,length(o))*(.6+.4*sin(uTime*(2.+r*5.)+r*50.))*mix(vec3(.7,.8,1.),vec3(1.,.85,.7),fdHash(id+3.))*(.1+.8*pow(fdHash(id+5.),4.))*smoothstep(.02,.3,d.y)*.7;
+      c+=uStars*fb(q*1.3+4.)*smoothstep(.9,.1,abs(q.x*.6+q.y*.4))*vec3(.012,.014,.022);
+      highp float md=dot(d,uMoonDir);if(md>.99965)c=mix(c,vec3(1.5,1.55,1.6)*(.72+.5*fb(d.xy*90.)),smoothstep(.99965,.9997,md)*uStars);c+=uStars*vec3(.05,.07,.11)*pow(max(md,0.),260.);}
+    highp vec2 cp=q*.55+uTime*vec2(.0035,.0012);float f=fb(cp*1.7)+.28*(fb(cp*5.3)-.5);
+    float cov=smoothstep(.72-uCov*.55,1.02-uCov*.5,f),th=smoothstep(.1,1.,cov),lit=clamp(fb(cp*1.7+uSunDir.xz*.09)-f+.55,0.,1.);
+    c=mix(c,mix(uCloudD,uCloudL,lit*(1.-th*.35))+uSunC*pow(sd,14.)*.5*(1.-th)*(1.-uOver),cov*smoothstep(.015,.16,d.y)*.94);
+  }
+  c+=uSunC*(uHalo*(pow(sd,900.)*1.4+pow(sd,140.)*.2)+smoothstep(.99985,.99993,sd)*14.)*(1.-uOver);
+  c=mix(c,uFogCol,uFogW*exp(-y*4.5));if(d.y<0.)c=mix(uFogCol,vec3(.05,.06,.035)*uGround,smoothstep(0.,-.12,d.y));
+  gl_FragColor=vec4(lOut(c)+(fdHash(gl_FragCoord.xy)-.5)*.006,1.);}`;
+
 export class DayNight {
   constructor(scene, renderer) {
     this.scene = scene; this.r = renderer; this.hour = 7.1; this.mode = 'auto'; this.speed = 24 / 1080; this.target = null;
     const v = () => ({ value: new T.Vector3() });
     this.u = { uZen: v(), uHor: v(), uSunC: v(), uMoonDir: v(), uCloudL: v(), uCloudD: v(), uCov: { value: .3 }, uStars: { value: 0 }, uOver: { value: 0 }, uGround: { value: 1 }, uDisc: { value: 1 }, uFogW: { value: 0 }, uTime: U.uTime, uSunDir: { value: new T.Vector3(0, 1, 0) }, uFogCol: U.uFogCol };
-    const mat = new T.ShaderMaterial({ uniforms: this.u, side: T.BackSide, depthWrite: false, vertexShader: 'varying vec3 vD;void main(){vD=position;vec4 p=projectionMatrix*mat4(mat3(modelViewMatrix))*vec4(position,1.);gl_Position=p.xyww;}', fragmentShader: SKY_FRAG });
+    const mat = new T.ShaderMaterial({ uniforms: this.u, side: T.BackSide, depthWrite: false, vertexShader: 'varying vec3 vD;void main(){vD=position;vec4 p=projectionMatrix*mat4(mat3(modelViewMatrix))*vec4(position,1.);gl_Position=p.xyww;}', fragmentShader: LITE.on ? SKY_LITE : SKY_FRAG }); if (LITE.on) { mat.uniforms = { ...liteUniforms(), ...this.u, uHalo: { value: 1 } }; mat.vertexShader = mat.vertexShader.replace('varying vec3 vD;', 'varying vec3 vD,vWP;varying vec4 vF;').replace('vD=position;', 'vD=vWP=position;vF=vec4(0.);'); this.u = mat.uniforms; }
     this.dome = new T.Mesh(new T.SphereGeometry(1, 32, 20), mat); this.dome.frustumCulled = false; this.dome.renderOrder = 5; scene.add(this.dome);
     this.envScene = new T.Scene(); this.envScene.add(new T.Mesh(this.dome.geometry, mat)); this.pm = new T.PMREMGenerator(renderer);
     this.light = new T.DirectionalLight(0xffffff, 1); this.light.castShadow = true; scene.add(this.light, this.light.target);
@@ -73,6 +96,7 @@ export class DayNight {
   }
   setMode(m) { this.mode = m; this.target = TIMES[m] ?? null; }
   setQuality(q) {
+    if (LITE.on) { this.light.castShadow = false; this.light.visible = this.hemi.visible = false; return; }
     const size = [0, 1024, 2048, 3072][q.shadows]; this.span = [0, 30, 48, 64][q.shadows]; const s = this.light.shadow;
     this.light.castShadow = size > 0; if (!size) return;
     if (s.mapSize.x !== size) { s.mapSize.set(size, size); s.map?.dispose(); s.map = null; }
@@ -113,6 +137,7 @@ export class DayNight {
     }
     /* reflections of the sky, refreshed only when it has changed enough to see */
     this.sinceEnv += dt; const k = [h * 6, o * 14, wx.clouds * 8, U.uMist.value * 90].map(Math.round).join();
+    if (LITE.on) { U.uHemT.value.setFromColor(this.hemi.color).multiplyScalar(this.hemi.intensity / Math.PI); U.uHemB.value.setFromColor(this.hemi.groundColor).multiplyScalar(this.hemi.intensity / Math.PI); U.uSunL.value.copy(U.uSunCol.value).multiplyScalar(.92 / Math.PI); U.uZen.value.copy(u.uZen.value); return; }
     if (this.sinceEnv > envEvery && k !== this.envKey) {
       this.envKey = k; this.sinceEnv = 0; u.uDisc.value = 0; const tm = this.r.toneMapping; this.r.toneMapping = T.NoToneMapping;
       const old = this.env; this.env = this.pm.fromScene(this.envScene, 0, .1, 10); this.scene.environment = this.env.texture; old?.dispose(); u.uDisc.value = 1; this.r.toneMapping = tm;

@@ -11,6 +11,8 @@ export const U = {
   uCam: v3(), uCar: v3(), uRise: f(0),
   uRefl: { value: null }, uReflM: { value: new T.Matrix4() }, uReflOn: f(0),
 };
+/** The phone renderer (lite.js) registers itself here; every material asks before it builds the full version. */
+export const LITE = { on: false, make: null, fx: m => m };
 
 export const FOG_GLSL = /* glsl */`
 uniform float uTime,uHaze,uMist,uMistH,uFogBase,uFogQ,uHead;
@@ -42,6 +44,7 @@ vec3 fdSway(vec3 wp,float k){float t=uTime*1.3+wp.x*.12+wp.z*.09;return vec3(sin
  * `vert` runs after the position is known (edit `transformed`), before projection.
  */
 export function patch(m, o = {}) {
+  if (LITE.on) return LITE.make(m, o);
   m.fog = false;
   if (o.defines) m.defines = { ...m.defines, ...o.defines };
   m.customProgramCacheKey = () => (o.key ?? '') + m.type;

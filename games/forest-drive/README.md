@@ -45,7 +45,8 @@ places are waiting to be found. Stop at the cabin or the camp to repair and rins
 | `src/reflections.js`, `effects.js`, `postProcessing.js`, `shading.js` | Water and planar reflections, spray, tracks and rain, bloom and grading, fog |
 | `src/camera.js`, `controls.js`, `mobileControls.js`, `ui.js`, `audio.js` | View, input, interface, and sound synthesised with Web Audio |
 | `src/structures.js` | Bridge, cabin, camp, signs and gates |
-| `src/performance.js` | Presets, device guess, adaptive resolution |
+| `src/lite.js`, `undergrowth.js` | The phone renderer: light materials, shadows, merged car, plants placed as you drive |
+| `src/performance.js` | Presets, device guess, adaptive quality |
 | `tools/` | `build.mjs` bundles the game; `pack-assets.mjs` prepares textures and meshes |
 
 `game.js` and `assets.js` are generated. The vehicle physics is written for this game rather than taken
@@ -53,9 +54,28 @@ from an engine: four spring-and-damper wheels on a rigid body, with a slip-based
 
 ## Graphics
 
-Low, Medium and High can be changed at any time, and every effect has its own setting. The game picks a
-preset from the device on the first run, and adaptive resolution lowers the render size when frames run
-late. Triangles drawn per frame were measured at about 0.3 to 0.6 million on Low.
+Low, Medium and High can be changed at any time, and every effect has its own setting.
+
+There are two renderers. **Desktop** uses full PBR materials, float targets and a post-processing chain.
+**Phone** draws straight to the screen in one pass: grading happens inside each material, fog and headlights
+are worked out per vertex, shadows come from small maps of tree cut-outs, static parts are merged, and
+undergrowth is only sent to the GPU where the camera can see it. Phones and weak graphics chips get it
+automatically and start on High. Switch under Graphics > Renderer, or add `#light` or `#full` to the address.
+
+On the phone renderer the frame rate is held at an even 30 (60 is a setting). When frames run late it
+lowers resolution first, then distant plants and trees, and brings them back when there is room.
+Graphics > Show frame rate puts the live figure under the zone name.
+
+Measured on a software renderer with a 780x360 phone screen, four driving scenes (not a real phone):
+
+| | Median frame | Draw calls | Triangles |
+|---|---|---|---|
+| Desktop renderer, Low | 466 to 730 ms | 174 to 210 | 385k to 518k |
+| Desktop renderer, High (forest scene only) | 8477 ms | 277 | 4.8M |
+| Phone renderer, Low | 109 to 131 ms | 49 to 80 | 154k to 183k |
+| Phone renderer, High | 276 to 335 ms | 61 to 89 | 270k to 348k |
+
+These compare the renderers with each other. They do not predict frame rate on a given phone.
 
 ## Credits
 

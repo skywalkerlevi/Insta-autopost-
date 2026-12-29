@@ -3,7 +3,7 @@
 import * as T from 'three';
 import * as M from './map.js';
 import { mapU, HEIGHT_GLSL } from './terrain.js';
-import { U, FOG_GLSL, fogUniforms } from './shading.js';
+import { U, LITE, FOG_GLSL, fogUniforms } from './shading.js';
 import { AX } from './vehicle.js';
 import { clamp, lerp } from './util.js';
 
@@ -35,7 +35,7 @@ void main(){float t=uTime-aP.w,k=t/aV.w;vK=aS.w;if(k<0.||k>1.){gl_Position=vec4(
       fragmentShader: `uniform sampler2D tS;uniform vec3 uSunCol,uAmb;varying vec2 vU;varying vec4 vC;varying vec3 vWP;varying float vK;${FOG_GLSL}
 void main(){vec4 t=texture2D(tS,vec2((vU.x*.96+.02+vK)*.25,vU.y));float a=clamp(t.a*vC.a,0.,1.);if(a<.01)discard;vec3 v=normalize(vWP-cameraPosition);float back=pow(max(dot(v,uSunDir),0.),4.);
  vec3 l=uAmb*.95+uSunCol*(.17+back*(vK==0.||vK==2.?.4:.05));vec3 hl=vWP-uHeadPos;float hd=length(hl);l+=uHead*vec3(1.,.9,.72)*smoothstep(.72,.96,dot(hl/hd,uHeadDir))*9./(1.+hd*hd*.12);gl_FragColor=vec4(fdFog(vC.rgb*l,vWP),a);}` });
-    this.mesh = new T.Mesh(g, m); this.mesh.frustumCulled = false; this.mesh.renderOrder = 4; scene.add(this.mesh);
+    LITE.fx(m); this.mesh = new T.Mesh(g, m); this.mesh.frustumCulled = false; this.mesh.renderOrder = 4; scene.add(this.mesh);
   }
   add(x, y, z, vx, vy, vz, life, s0, s1, grav, cell, r, g, b, a) {
     const i = this.i, A = this.arr, o = i * 4; this.i = (i + 1) % this.n; A.aP.array.set([x, y, z, U.uTime.value], o); A.aV.array.set([vx, vy, vz, life], o); A.aS.array.set([s0, s1, grav, cell], o); A.aC.array.set([r, g, b, a], o); this.lo = Math.min(this.lo, i); this.hi = Math.max(this.hi, i);
@@ -78,7 +78,7 @@ export class Tracks {
 void main(){float d=distance(vWP,cameraPosition),e=abs(vS-.5)*2.;float tr=smoothstep(.35,.65,fract(vD.x*4.6+(vS>.5?.5:0.)+e*.35))*smoothstep(.97,.8,e);float ed=smoothstep(1.,.86,e);
  float a=vD.y*ed*(.5+.5*tr)*smoothstep(75.,50.,d);if(a<.01)discard;vec3 c=mix(vec3(.12,.095,.062),vec3(.032,.022,.013),vD.z);vec3 l=uAmb*.55+uSunCol*.1*max(uSunDir.y,.2);c*=l*(.8+.5*tr);
  float rim=smoothstep(.72,.9,e)*vD.z;c+=vec3(.05,.036,.02)*l*rim*1.5;vec3 v=normalize(cameraPosition-vWP);c+=uFogCol*pow(1.-max(v.y,0.),4.)*vD.w*.5*(1.-tr*.6);gl_FragColor=vec4(fdFog(c,vWP),a);}` });
-    this.mesh = new T.Mesh(g, this.m); this.mesh.frustumCulled = false; this.mesh.renderOrder = 0; scene.add(this.mesh); this.w = [0, 1, 2, 3].map(() => ({ i: 0, s: 0, x: 1e9, z: 0, cut: true })); this.on = true;
+    LITE.fx(this.m); this.mesh = new T.Mesh(g, this.m); this.mesh.frustumCulled = false; this.mesh.renderOrder = 0; scene.add(this.mesh); this.w = [0, 1, 2, 3].map(() => ({ i: 0, s: 0, x: 1e9, z: 0, cut: true })); this.on = true;
   }
   clear() { this.d.fill(0); this.gd.needsUpdate = true; this.w.forEach(w => { w.cut = true; w.x = 1e9; }); }
   update(ph) {
@@ -97,7 +97,7 @@ void main(){float d=distance(vWP,cameraPosition),e=abs(vS-.5)*2.;float tr=smooth
 /** Falling rain, splashes on the ground and on the car, and drifting motes or fireflies. */
 export class Air {
   constructor(scene) {
-    const mk = (n, vs, fs, uniforms, add) => { const g = quadGeo(), id = new Float32Array(n); for (let i = 0; i < n; i++) id[i] = i; g.setAttribute('aI', new T.InstancedBufferAttribute(id, 1)); const m = new T.Mesh(g, new T.ShaderMaterial({ uniforms: { ...mapU, ...fogUniforms(LIT), ...uniforms }, vertexShader: vs, fragmentShader: fs, transparent: true, depthWrite: false, side: T.DoubleSide, blending: add ? T.AdditiveBlending : T.NormalBlending })); m.frustumCulled = false; m.renderOrder = 6; scene.add(m); return m; };
+    const mk = (n, vs, fs, uniforms, add) => { const g = quadGeo(), id = new Float32Array(n); for (let i = 0; i < n; i++) id[i] = i; g.setAttribute('aI', new T.InstancedBufferAttribute(id, 1)); const m = new T.Mesh(g, LITE.fx(new T.ShaderMaterial({ uniforms: { ...mapU, ...fogUniforms(LIT), ...uniforms }, vertexShader: vs, fragmentShader: fs, transparent: true, depthWrite: false, side: T.DoubleSide, blending: add ? T.AdditiveBlending : T.NormalBlending }))); m.frustumCulled = false; m.renderOrder = 6; scene.add(m); return m; };
     const HD = `attribute float aI;uniform float uTime,uRain,uWind;varying vec2 vU;varying float vA;varying vec3 vWP;float h(float n){return fract(sin(n*12.9898)*43758.5453);}`;
     this.uV = { value: new T.Vector3() }; const uIn = this.uIn = { value: 0 };
     this.rain = mk(6500, `${HD}uniform vec3 uVel;void main(){float nr=step(h(aI+.5),.07);vec3 B=mix(vec3(34.,17.,34.),vec3(7.,6.,7.),nr);vec3 v=vec3(uWind*2.2,-10.5-2.5*h(aI+3.),uWind*.8);
@@ -129,5 +129,5 @@ export class Air {
 export function makeBeams(body) {
   const g = new T.CylinderGeometry(.09, 2.7, 15, 28, 1, true); g.translate(0, -7.5, 0); g.rotateX(-Math.PI / 2); const u = { uA: { value: 0 } };
   const m = new T.ShaderMaterial({ uniforms: u, transparent: true, depthWrite: false, side: T.DoubleSide, blending: T.AdditiveBlending, vertexShader: 'varying float vZ;varying vec3 vN,vP;void main(){vZ=position.z/15.;vN=normalMatrix*normal;vec4 p=modelViewMatrix*vec4(position,1.);vP=p.xyz;gl_Position=projectionMatrix*p;}', fragmentShader: 'uniform float uA;varying float vZ;varying vec3 vN,vP;void main(){float f=pow(abs(dot(normalize(vN),normalize(vP))),2.5);gl_FragColor=vec4(vec3(1.,.9,.72)*uA*f*pow(1.-clamp(vZ,0.,1.),2.2),1.);}' });
-  for (const x of [-.54, .54]) { const c = new T.Mesh(g, m); c.position.set(x, .965, 2.08); c.rotation.x = .045; c.frustumCulled = false; c.renderOrder = 5; body.add(c); } return { u, set visible(v) { body.children.forEach(o => { if (o.material === m) o.visible = v; }); } };
+  LITE.fx(m); for (const x of [-.54, .54]) { const c = new T.Mesh(g, m); c.position.set(x, .965, 2.08); c.rotation.x = .045; c.frustumCulled = false; c.renderOrder = 5; body.add(c); } return { u, set visible(v) { body.children.forEach(o => { if (o.material === m) o.visible = v; }); } };
 }

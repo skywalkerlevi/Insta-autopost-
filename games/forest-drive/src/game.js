@@ -1,14 +1,15 @@
 // Ties the systems together: one world, one car, one loop.
 import * as T from 'three';
 import * as M from './map.js';
-import { U } from './shading.js';
+import { U, LITE } from './shading.js';
+import { LiteShadow, liteCar, noiseTexture } from './lite.js';
 import { Terrain, makeMapTextures, mapU } from './terrain.js';
 import { Forest, plant, solidsNear } from './forest.js';
 import { Structures } from './structures.js';
 import { DayNight, TIMES } from './dayNight.js';
 import { Weather, RAIN } from './weather.js';
 import { Water, Reflections } from './reflections.js';
-import { buildVehicle, dirt } from './vehicle.js';
+import { buildVehicle, dirt, AX } from './vehicle.js';
 import { VehiclePhysics } from './vehiclePhysics.js';
 import { BodyDirt, KIND_NAME } from './mudPhysics.js';
 import { Particles, Tracks, Air, makeBeams } from './effects.js';
@@ -18,7 +19,7 @@ import { Controls } from './controls.js';
 import { mobileControls, dragLook } from './mobileControls.js';
 import { GameAudio } from './audio.js';
 import { UI, fmt } from './ui.js';
-import { PRESETS, detect, Governor } from './performance.js';
+import { PRESETS, LITE_PRESETS, detect, Governor } from './performance.js';
 import { assets, loadAssets } from './assets.js';
 import { clamp, damp, smooth, move, mod, nextFrame } from './util.js';
 
@@ -26,8 +27,10 @@ const KEY = 'forest-drive-1', load = () => { try { return JSON.parse(localStorag
 
 export class Game {
   constructor(canvas) {
-    this.canvas = canvas; this.renderer = new T.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false }); const r = this.renderer; r.shadowMap.enabled = true; r.shadowMap.type = T.PCFShadowMap; r.shadowMap.autoUpdate = false; r.toneMapping = T.NoToneMapping; r.info.autoReset = false; r.setClearColor(0x000000, 1);
-    const s = load(), auto = detect(r); this.save = { preset: auto, gfx: { ...PRESETS[auto] }, adaptive: true, vol: { master: .8, engine: .8, environment: .8, music: .45 }, weather: 'auto', intensity: 'moderate', time: 'auto', sens: 1, lamps: 'auto', best: 0, places: [], trials: {}, ...s }; if (PRESETS[this.save.preset]) this.save.gfx = { ...PRESETS[this.save.preset] }; else this.save.gfx = { ...PRESETS[auto], ...this.save.gfx };
+    const s = load(), hw = detect(), ask = /#.*\b(light|full)\b/.exec(location.hash)?.[1] ?? s.engine ?? 'auto', P = this.presets = (LITE.on = ask === 'auto' ? hw.lite : ask === 'light') ? LITE_PRESETS : PRESETS;
+    this.canvas = canvas; this.renderer = new T.WebGLRenderer({ canvas, antialias: LITE.on && s.gfx?.aa > 0, alpha: false, powerPreference: 'high-performance', stencil: false }); const r = this.renderer; r.shadowMap.enabled = !LITE.on; r.shadowMap.type = T.PCFShadowMap; r.shadowMap.autoUpdate = false; r.toneMapping = T.NoToneMapping; r.info.autoReset = false; r.setClearColor(0x000000, 1);
+    const auto = hw.lite && !LITE.on ? 'low' : hw.preset; if (s.v !== 2) { if (LITE.on) delete s.preset, delete s.gfx; s.v = 2; } // older saves on phones were tuned for the full renderer
+    this.save = { v: 2, engine: ask, preset: auto, gfx: { ...P[auto] }, adaptive: true, vol: { master: .8, engine: .8, environment: .8, music: .45 }, weather: 'auto', intensity: 'moderate', time: 'auto', sens: 1, lamps: 'auto', best: 0, places: [], trials: {}, ...s }; this.save.engine = ask; if (P[this.save.preset]) this.save.gfx = { ...P[this.save.preset] }; else this.save.gfx = { ...P[auto], ...this.save.gfx }; document.body.classList.toggle('lite', LITE.on);
     this.audio = new GameAudio(); this.ui = new UI(this); this.gov = new Governor(); this.state = 'loading'; this.dist = 0; this.lamps = false; this.trials = []; this.frame = 0; this.fade = 1; this.touch = matchMedia('(pointer: coarse)').matches; document.body.classList.toggle('touch', this.touch); addEventListener('touchstart', () => { if (!this.touch) { this.touch = true; document.body.classList.add('touch'); } }, { passive: true, once: true });
   }
   store() { try { localStorage.setItem(KEY, JSON.stringify(this.save)); } catch { /* private window: play without saving */ } }
@@ -35,20 +38,27 @@ export class Game {
   async init() {
     const L = (k, t) => this.ui.loading(k, t), scene = this.scene = new T.Scene(); await document.fonts?.load('700 40px "Saira Condensed"').catch(() => {});
     L(.02, 'Unpacking the forest'); await loadAssets(k => L(.02 + k * .23)); L(.25, 'Raising the hills'); await M.generate(k => L(.25 + k * .3)); L(.56, 'Planting trees'); await nextFrame(); await plant(k => L(.56 + k * .2)); makeMapTextures(); L(.78, 'Laying trails'); await nextFrame();
-    this.sky = new DayNight(scene, this.renderer); this.weather = new Weather(); this.terrain = new Terrain(scene, assets); this.water = new Water(scene); this.reflect = new Reflections(this.renderer); await nextFrame(); this.built = new Structures(scene); L(.84, 'Growing undergrowth'); await nextFrame(); this.forest = new Forest(scene, this.renderer); L(.9, 'Checking tyre pressures'); await nextFrame();
-    this.car = buildVehicle(); scene.add(this.car.root); this.beams = makeBeams(this.car.body); this.ph = new VehiclePhysics(solidsNear); this.dirt = new BodyDirt(); this.parts = new Particles(scene); this.tracks = new Tracks(scene); this.air = new Air(scene); this.post = new Post(this.renderer); this.rig = new CameraRig(innerWidth / innerHeight); this.rig.sens = this.save.sens;
-    this.makeTrials(); this.ui.makeMap(); const on = { pause: () => this.togglePause(), camera: () => { const v = this.rig.next(); this.ui.toast(v, '', 700); this.audio.ui(); }, reset: () => this.reset(), lights: () => this.toggleLights(), map: () => { if (this.state === 'playing') { this.pause(); this.ui.open('map'); } } }; this.controls = new Controls(on); mobileControls(document.getElementById('touch'), this.controls, on); dragLook(this.canvas, this.rig, () => this.state === 'playing');
+    if (LITE.on) U.tNz.value = noiseTexture(); this.sky = new DayNight(scene, this.renderer); this.weather = new Weather(); this.terrain = new Terrain(scene, assets); this.water = new Water(scene); this.reflect = new Reflections(this.renderer); await nextFrame(); this.built = new Structures(scene); L(.84, 'Growing undergrowth'); await nextFrame(); this.forest = new Forest(scene, this.renderer); L(.9, 'Checking tyre pressures'); await nextFrame();
+    this.car = buildVehicle(); scene.add(this.car.root); if (LITE.on) liteCar(this.car, scene, dirt, AX); this.beams = makeBeams(this.car.body); this.ph = new VehiclePhysics(solidsNear); this.dirt = new BodyDirt(); this.parts = new Particles(scene); this.tracks = new Tracks(scene); this.air = new Air(scene); this.post = new Post(this.renderer); this.rig = new CameraRig(innerWidth / innerHeight); this.rig.sens = this.save.sens;
+    this.makeTrials(); this.built.settle(); this.post.sky = this.sky; if (LITE.on) this.shadow = new LiteShadow(this.renderer, this.forest, this.built, this.car); this.ui.makeMap(); const on = { pause: () => this.togglePause(), camera: () => { const v = this.rig.next(); this.ui.toast(v, '', 700); this.audio.ui(); }, reset: () => this.reset(), lights: () => this.toggleLights(), map: () => { if (this.state === 'playing') { this.pause(); this.ui.open('map'); } } }; this.controls = new Controls(on); mobileControls(document.getElementById('touch'), this.controls, on); dragLook(this.canvas, this.rig, () => this.state === 'playing');
     this.pos = new T.Vector3(); this.quat = new T.Quaternion(); this.sun2 = new T.Vector2(); this.tmp = new T.Vector3(); this.audio.vol = { ...this.save.vol }; this.weather.intensity = this.save.intensity; this.weather.set(this.save.weather); if (this.save.weather !== 'auto') this.weather.settle(this.save.weather, this.save.weather === 'rainy' ? .8 : .12); this.sky.setMode(this.save.time); if (TIMES[this.save.time]) this.sky.hour = TIMES[this.save.time];
     this.applyGraphics(); this.spawn(); addEventListener('resize', () => this.size()); document.addEventListener('visibilitychange', () => { if (document.hidden) { if (this.state === 'playing') this.pause(); this.audio.silence(true); } else this.audio.silence(this.state === 'paused'); });
-    L(.95, 'Letting the light in'); await nextFrame(); this.state = 'menu'; this.tick(1 / 60); this.renderer.compile(scene, this.rig.cam); this.tick(1 / 60); L(1); document.body.classList.remove('loading'); this.ui.mode('menu'); this.renderer.info.reset();
+    L(.95, 'Letting the light in'); await nextFrame(); this.state = 'menu'; this.tick(1 / 60); this.renderer.compile(scene, this.rig.cam); this.tick(1 / 60); if (LITE.on) this.probe(); L(1); document.body.classList.remove('loading'); this.ui.mode('menu'); this.renderer.info.reset();
   }
 
   /* ---- graphics ---- */
+  /** Time a few finished frames before play starts, so a slow phone begins at a size it can hold. */
+  probe() {
+    this.gov.reset(); if (!this.save.adaptive) return; const gl = this.renderer.getContext(), px = new Uint8Array(4); let best = 1e9; for (let i = 0; i < 5; i++) { const t = performance.now(); this.tick(1 / 60); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); if (i > 1) best = Math.min(best, performance.now() - t); }
+    this.probed = best; const want = 800 / (this.save.gfx.fps ?? 30); if (best > want) { this.gov.k = clamp(Math.sqrt(want / best), .6, 1); this.size(); }
+  }
+  setEngine(v) { this.save.engine = v; this.save.preset = 'x'; delete this.save.gfx; const s = JSON.stringify({ ...this.save, preset: undefined }); let ok = false; try { localStorage.setItem(KEY, s); ok = localStorage.getItem(KEY) === s; } catch { /* no storage */ } if (!ok) history.replaceState(null, '', '#' + v); location.reload(); }
   applyGraphics() {
-    const q = this.save.gfx; this.terrain.setQuality(q); this.forest.setQuality(q); this.sky.setQuality(q); this.reflect.setQuality(q.reflections); this.parts.setQuality(q.particles); this.air.setQuality(q.rain); U.uFogQ.value = q.fog; this.gov.on = this.save.adaptive; this.post.setQuality({ bloom: q.bloom, bloomAmount: q.bloomAmount, rays: q.fog === 2, aa: q.aa, grade: q.grade, grain: q.grain }); this.beamsOn = q.fog === 1; this.shadowEvery = [1, 2, 2, 1][q.shadows]; this.w = 0; this.size(); this.store(); this.forest.last.set(1e9, 0, 0); this.shadowDirty = true;
+    const q = this.save.gfx; if (LITE.on) { this.shadow.setQuality(q.shadows); this.car.glow(q.bloom ? .85 + q.bloomAmount * .4 : .7); this.gov.k = 1; this.gov.trim = 0; this.gov.reset(); }
+     this.terrain.setQuality(q); this.forest.setQuality(q); this.sky.setQuality(q); this.reflect.setQuality(q.reflections); this.parts.setQuality(q.particles); this.air.setQuality(q.rain); U.uFogQ.value = LITE.on ? Math.min(1, q.fog) : q.fog; this.gov.on = this.save.adaptive; this.post.setQuality({ bloom: q.bloom, bloomAmount: q.bloomAmount, rays: q.fog === 2, aa: q.aa, grade: q.grade, grain: q.grain }); this.beamsOn = LITE.on ? q.fog > 0 : q.fog === 1; this.shadowEvery = [1, 2, 2, 1][q.shadows]; this.w = 0; this.size(); this.store(); this.forest.last.set(1e9, 0, 0); this.shadowDirty = true;
   }
   size() {
-    const dpr = Math.min(devicePixelRatio || 1, this.touch ? 1.5 : 2), k = this.save.gfx.scale * this.gov.k * dpr, w = innerWidth, h = innerHeight, W = Math.max(320, Math.round(w * k / 8) * 8), HH = Math.max(180, Math.round(h * k / 8) * 8); if (W === this.w && HH === this.hh) return; this.w = W; this.hh = HH; this.renderer.setPixelRatio(1); this.renderer.setSize(W, HH, false); this.post.resize(W, HH); this.rig.cam.aspect = w / h; this.rig.cam.updateProjectionMatrix();
+    const w = innerWidth, h = innerHeight, dpr = LITE.on ? Math.min(devicePixelRatio || 1, Math.sqrt(420000 / (w * h))) : Math.min(devicePixelRatio || 1, this.touch ? 1.5 : 2), k = this.save.gfx.scale * this.gov.k * dpr, W = Math.max(320, Math.round(w * k / 8) * 8), HH = Math.max(180, Math.round(h * k / 8) * 8); if (W === this.w && HH === this.hh) return; this.w = W; this.hh = HH; this.renderer.setPixelRatio(1); this.renderer.setSize(W, HH, false); this.post.resize(W, HH); this.rig.cam.aspect = w / h; this.rig.cam.updateProjectionMatrix();
   }
 
   /* ---- flow ---- */
@@ -101,7 +111,7 @@ export class Game {
     const dark = Math.max(sky.night, wx.kind === 'foggy' && wx.mist > .015 ? .4 : 0, wx.rain * .3); if (this.manual && (sky.night > .5) !== this.lampHour) this.manual = 0; this.lampsNow = this.state === 'menu' ? dark > .28 : save.lamps === 'auto' && !this.manual ? dark > .28 : this.lamps; car.lights(this.lampsNow, ph.brake > .05 && !(ph.reverse && ph.brake < .05) || ctl.hand > .5 && playing, ph.reverse, Math.max(sky.night, dark * .6), dt); this.beams.u.uA.value = this.beamsOn && this.lampsNow && !inside ? Math.min(.2, .018 + U.uMist.value * 3.4) * sky.night : 0; this.beams.visible = this.beams.u.uA.value > .002;
     dirt.uMud.value = this.dirt.update(wt, ph, wx.rain); this.built.update(sky.night);
     /* world detail */
-    this.terrain.update(cam); this.forest.update(cam, this.pos); if (live) { this.parts.wheels(dt, ph, [.45, .8, 1.25][save.gfx.preset], wx.rain); this.tracks.update(ph); const wet = ph.depth > .22 && Math.abs(ph.speed) > 2.5; if (wet && !this.wasWet) { this.parts.splash(this.pos, ph.v, ph.level, 26 * [.5, 1, 1.6][save.gfx.preset] | 0); this.audio.splash(clamp(Math.abs(ph.speed) / 14)); } this.wasWet = ph.depth > .16; } this.parts.flush(); this.air.update(wx.rain, sky.night, 1 - wx.overcast, car.root.matrixWorld, ph.v);
+    this.terrain.update(cam); this.forest.update(cam, this.pos, dt); if (live) { this.parts.wheels(dt, ph, [.45, .8, 1.25][save.gfx.preset], wx.rain); this.tracks.update(ph); const wet = ph.depth > .22 && Math.abs(ph.speed) > 2.5; if (wet && !this.wasWet) { this.parts.splash(this.pos, ph.v, ph.level, 26 * [.5, 1, 1.6][save.gfx.preset] | 0); this.audio.splash(clamp(Math.abs(ph.speed) / 14)); } this.wasWet = ph.depth > .16; } this.parts.flush(); this.air.update(wx.rain, sky.night, 1 - wx.overcast, car.root.matrixWorld, ph.v);
     if (playing) { this.challenge(dt); this.explore(dt); this.flip = ph.upside && ph.v.length() < 2 ? (this.flip ?? 0) + dt : 0; const R = this.touch ? 'Tap reset' : 'Press R'; this.ui.hint(this.flip > 1.2 ? `${R} to put the car back on its wheels` : this.repairing ? 'Repairing' : this.stuck(dt) ? `Stuck? ${R} to return to the trail` : ph.depth > 1.05 ? 'Too deep. The engine is taking on water' : ph.condition < 20 && !this.trial ? 'Damaged. Repair at a camp shown on the map' : ''); if (this.dist > save.best && this.dist - (this.banked ?? 0) > 250) { this.banked = this.dist; this.bank(); } }
     /* sound */
     if (this.audio.ready && this.state !== 'paused') { const rv = ph.riv, i = inside; this.audio.update(dt, { ph, driving: playing, inside: i, rain: wx.rain, wind: wx.wind, night: sky.night, morning: sky.morning, river: clamp(1 - (rv.d - rv.w) / 70), overcast: wx.overcast, forest: .35 + .65 * M.canopyAt(this.pos.x, this.pos.z), high: clamp((this.pos.y - 50) / 60) }); if (wx.thunder) setTimeout(() => this.audio.thunder(.5 + Math.random() * .5), wx.thunder * 1000); }
@@ -112,11 +122,15 @@ export class Game {
 
   draw(dt, inside) {
     const { renderer: r, scene, sky, weather: wx, reflect, ph } = this, cam = this.rig.cam, sh = r.shadowMap; r.info.reset(); if (sky.light.castShadow && (this.shadowDirty || this.frame % this.shadowEvery === 0)) { sh.needsUpdate = true; this.shadowDirty = false; }
-    const nearPud = wx.water > .3 ? 1 : 0; reflect.pick(this.pos, cam, ph.riv, wx.rise, nearPud); this.hidden ??= [this.water.mesh, this.tracks.mesh, this.parts.mesh, this.air.rain, this.air.drops, this.air.hits, this.air.motes, ...this.forest.fields.map(f => f.mesh)]; if (reflect.v && this.state !== 'paused') { if (sh.needsUpdate) { sh.needsUpdate = false; this.wantShadow = true; } reflect.render(scene, cam, this.hidden, cam.aspect); if (this.wantShadow) { sh.needsUpdate = true; this.wantShadow = false; } }
+    if (LITE.on) this.shadow.update(dt, this.pos, cam, this.car.root);
+    const nearPud = wx.water > .3 ? 1 : 0; reflect.pick(this.pos, cam, ph.riv, wx.rise, nearPud); this.hidden ??= [this.water.mesh, this.tracks.mesh, this.parts.mesh, this.air.rain, this.air.drops, this.air.hits, this.air.motes, ...this.forest.fields.map(f => f.mesh), ...(LITE.on ? this.forest.sets.flatMap(s => Object.values(s).flat()) : [])]; if (reflect.v && this.state !== 'paused') { if (sh.needsUpdate) { sh.needsUpdate = false; this.wantShadow = true; } reflect.render(scene, cam, this.hidden, cam.aspect); if (this.wantShadow) { sh.needsUpdate = true; this.wantShadow = false; } }
     this.post.grade(dt, wx.kind, sky); const s = this.tmp.copy(U.uSunDir.value).multiplyScalar(4000).add(cam.position).project(cam), front = s.z < 1 && Math.abs(s.x) < 1.5 && Math.abs(s.y) < 1.5; this.sun2.set(s.x * .5 + .5, s.y * .5 + .5); const day = sky.s.sunI > .5 ? 1 : 0; this.fade = Math.max(0, this.fade - dt * 1.9); this.lens = damp(this.lens ?? 0, inside ? 0 : wx.rain * .55, .6, dt);
     this.post.render(scene, cam, { exposure: sky.exposure, sun: front ? this.sun2 : null, rayK: day * (1 - wx.overcast) * clamp(.35 + U.uMist.value * 16) * .62, lens: this.save.gfx.preset ? this.lens : 0, fade: clamp(this.fade) });
   }
   loop(now) {
+    if (LITE.on) { // hold an even pace: every second refresh at 30, never a mix of long and short frames
+      const fps = this.save.gfx.fps ?? 30, ms = now - (this.prev ?? now - 40); if (ms < 1000 / fps - 5) return; this.prev = now; this.tick(clamp(ms / 1000, .001, .07)); if (!document.hidden) { const t = this.gov.trim; if (this.gov.phone(ms, fps)) { if (this.gov.trim !== t) this.forest.setTrim(this.gov.trim); this.size(); } } return;
+    }
     const raw = now - (this.prev ?? now); this.prev = now; if (raw <= 0) return; this.tick(clamp(raw / 1000, .001, .07)); const k = this.gov.k; if (!document.hidden && this.gov.update(raw, this.touch) !== k) this.size();
   }
 }

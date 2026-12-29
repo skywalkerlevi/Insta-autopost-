@@ -1,6 +1,7 @@
 // Loads images and packed meshes. The build embeds everything as data URIs in
 // assets.js so the game also runs by opening index.html from disk.
 import * as T from 'three';
+import { LITE } from './shading.js';
 export const assets = { img: {}, geo: {} };
 
 export async function loadAssets(tick) {
@@ -28,5 +29,5 @@ const cache = new Map();
 export function tex(name, srgb = true, repeat = true) {
   if (cache.has(name)) return cache.get(name);
   const t = new T.Texture(assets.img[name]); t.flipY = false; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; if (repeat) t.wrapS = t.wrapT = T.RepeatWrapping;
-  t.anisotropy = 4; t.needsUpdate = true; cache.set(name, t); return t;
+  t.anisotropy = LITE.on ? 1 : 4; t.needsUpdate = true; cache.set(name, t); return t;
 }

@@ -3,7 +3,7 @@
 import * as T from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { U, patch } from './shading.js';
+import { U, patch, LITE } from './shading.js';
 import { clamp, lerp, damp } from './util.js';
 
 export const AX = { f: 1.38, r: -1.34, x: .8, R: .43, w: .285 };
@@ -20,11 +20,12 @@ class Kit { // collects geometry per material, then merges it
   both(k, f) { for (const s of [-1, 1]) this.add(k, f(s)); }
   build(mats, parent) { const o = {}; for (const k in this.p) { const m = new T.Mesh(mergeGeometries(this.p[k]), mats[k]); m.castShadow = k !== 'glass'; m.receiveShadow = true; parent.add(m); o[k] = m; } return o; }
 }
-const box = (w, h, d, x, y, z, r = .012, rx = 0, ry = 0, rz = 0) => { const g = r ? new RoundedBoxGeometry(w, h, d, Math.min(w, h, d) > .07 && r > .015 ? 2 : 1, Math.min(r, w / 2.01, h / 2.01, d / 2.01)) : new T.BoxGeometry(w, h, d); g.rotateX(rx); g.rotateY(ry); g.rotateZ(rz); g.translate(x, y, z); return g; };
-const cyl = (r1, r2, h, ax, x, y, z, n = 20, open = false) => { const g = new T.CylinderGeometry(r1, r2, h, n, 1, open); if (ax === 'x') g.rotateZ(-Math.PI / 2); if (ax === 'z') g.rotateX(Math.PI / 2); g.translate(x, y, z); return g; };
-const tube = (pts, r, n = 24, k = 8) => new T.TubeGeometry(new T.CatmullRomCurve3(pts.map(p => V(...p)), false, 'catmullrom', .15), n, r, k);
+const cut = n => LITE.on ? Math.max(5, Math.round(n * .5)) : n; // phones get half the segments
+const box = (w, h, d, x, y, z, r = .012, rx = 0, ry = 0, rz = 0) => { if (LITE.on && r < .02) r = 0; const g = r ? new RoundedBoxGeometry(w, h, d, Math.min(w, h, d) > .07 && r > .015 && !LITE.on ? 2 : 1, Math.min(r, w / 2.01, h / 2.01, d / 2.01)) : new T.BoxGeometry(w, h, d); g.rotateX(rx); g.rotateY(ry); g.rotateZ(rz); g.translate(x, y, z); return g; };
+const cyl = (r1, r2, h, ax, x, y, z, n = 20, open = false) => { const g = new T.CylinderGeometry(r1, r2, h, n > 6 ? Math.max(6, cut(n)) : n, 1, open); if (ax === 'x') g.rotateZ(-Math.PI / 2); if (ax === 'z') g.rotateX(Math.PI / 2); g.translate(x, y, z); return g; };
+const tube = (pts, r, n = 24, k = 8) => new T.TubeGeometry(new T.CatmullRomCurve3(pts.map(p => V(...p)), false, 'catmullrom', .15), n > 3 ? Math.max(3, cut(n)) : n, r, LITE.on ? Math.min(5, k) : k);
 const poly = pts => { const s = new T.Shape(); pts.forEach((p, i) => i ? s.lineTo(...p) : s.moveTo(...p)); return s; };
-const ext = (s, d, b = .012, seg = 2, curve = 14) => toCreasedNormals(new T.ExtrudeGeometry(s, { depth: d, bevelEnabled: b > 0, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: seg, curveSegments: curve }), .62);
+const ext = (s, d, b = .012, seg = 2, curve = 14) => toCreasedNormals(new T.ExtrudeGeometry(s, { depth: d, bevelEnabled: b > 0, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: LITE.on ? 1 : seg, curveSegments: cut(curve) }), .62);
 /** Extrude a (z, y) side profile along x, centred at x. */
 const side = (s, d, x, b, curve) => { const g = ext(s, d - 2 * b, b, 3, curve); g.translate(0, 0, -(d - 2 * b) / 2); g.applyMatrix4(new T.Matrix4().makeBasis(V(0, 0, 1), V(0, 1, 0), V(-1, 0, 0))); g.translate(x, 0, 0); return g; };
 const bend = (g, f) => { const p = g.attributes.position, v = V(); for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); f(v); p.setXYZ(i, v.x, v.y, v.z); } return g; };
@@ -147,15 +148,15 @@ export function buildVehicle() {
   /* wheels */
   const W = new Kit(), R = AX.R, w2 = AX.w / 2;
   const prof = [[.245, -w2 * .8], [.26, -w2 * .97], [.3, -w2 * 1.04], [.37, -w2 * 1.02], [.398, -w2 * .93], [.406, -w2 * .7], [.408, 0], [.406, w2 * .7], [.398, w2 * .93], [.37, w2 * 1.02], [.3, w2 * 1.04], [.26, w2 * .97], [.245, w2 * .8]].map(p => new T.Vector2(...p));
-  const tg = new T.LatheGeometry(prof, 48); tg.rotateZ(-Math.PI / 2); W.add('rubber', tg);
-  for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2, L = (x, w, d, da, ry, r = R - .013) => { const g = box(w, .034, d, 0, 0, 0, 0, 0, ry); g.translate(x, r, 0); g.rotateX(a + da); W.add('rubber', g); }; L(-.046, .068, .052, 0, .32); L(.046, .068, .052, .131, .32); L(-w2 + .03, .066, .06, .131, -.1, R - .018); L(w2 - .03, .066, .06, 0, -.1, R - .018); for (const k of [-1, 1]) { const g = box(.014, .05, .03, 0, 0, 0, 0); g.translate(k * (w2 + .003), .373, 0); g.rotateX(a + (k > 0 ? 0 : .131)); W.add('rubber', g); } }
-  const rl = new T.LatheGeometry([[.21, -w2 * .8], [.243, -w2 * .84], [.243, -w2 * .7], [.2, -w2 * .5], [.2, w2 * .55], [.24, w2 * .7], [.246, w2 * .86], [.225, w2 * .84], [.21, w2 * .62]].map(p => new T.Vector2(...p)), 40); rl.rotateZ(-Math.PI / 2); W.add('rim', rl);
+  const tg = new T.LatheGeometry(prof, LITE.on ? 26 : 48); tg.rotateZ(-Math.PI / 2); W.add('rubber', tg);
+  for (let i = 0, nt = LITE.on ? 16 : 24; i < nt; i++) { const a = i / nt * Math.PI * 2, L = (x, w, d, da, ry, r = R - .013) => { const g = box(w, .034, d, 0, 0, 0, 0, 0, ry); g.translate(x, r, 0); g.rotateX(a + da); W.add('rubber', g); }; L(-.046, .068, .052, 0, .32); L(.046, .068, .052, .131, .32); L(-w2 + .03, .066, .06, .131, -.1, R - .018); L(w2 - .03, .066, .06, 0, -.1, R - .018); for (const k of [-1, 1]) { const g = box(.014, .05, .03, 0, 0, 0, 0); g.translate(k * (w2 + .003), .373, 0); g.rotateX(a + (k > 0 ? 0 : .131)); W.add('rubber', g); } }
+  const rl = new T.LatheGeometry([[.21, -w2 * .8], [.243, -w2 * .84], [.243, -w2 * .7], [.2, -w2 * .5], [.2, w2 * .55], [.24, w2 * .7], [.246, w2 * .86], [.225, w2 * .84], [.21, w2 * .62]].map(p => new T.Vector2(...p)), LITE.on ? 20 : 40); rl.rotateZ(-Math.PI / 2); W.add('rim', rl);
   for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2, sp = poly([[-.045, .04], [-.03, .2], [-.052, .222], [.052, .222], [.03, .2], [.045, .04]]), g = ext(sp, .03, .008, 1); g.rotateZ(a); g.rotateY(Math.PI / 2); g.translate(w2 * .36, 0, 0); W.add('rim', g); W.add('chrome', cyl(.011, .011, .03, 'x', w2 * .36 + .05, Math.sin(a + .52) * .058, Math.cos(a + .52) * .058, 6)); }
   W.add('rim', cyl(.085, .09, .05, 'x', w2 * .36 + .012, 0, 0, 24)); W.add('black', cyl(.036, .042, .05, 'x', w2 * .36 + .05, 0, 0, 16)); W.add('steel', cyl(.165, .165, .018, 'x', -.02, 0, 0, 28)); for (let i = 0; i < 20; i++) W.add('orange', new T.BufferGeometry().copy(cyl(.007, .007, .02, 'x', w2 * .82, Math.cos(i / 20 * 6.283) * .232, Math.sin(i / 20 * 6.283) * .232, 5)));
   M.orange2 = std('#6d6f72', .4, .9); patch(M.orange2, { key: 'pl' });
   const wm = { ...M, orange: M.orange2 }, tpl = new T.Group(); W.build(wm, tpl);
   const wheels = [[AX.x, AX.f], [-AX.x, AX.f], [AX.x, AX.r], [-AX.x, AX.r]].map(([x, z]) => { const hub = new T.Group(), spin = tpl.clone(); if (x < 0) { const flip = new T.Group(); flip.rotation.y = Math.PI; flip.add(spin); hub.add(flip); } else hub.add(spin); hub.position.set(x, R, z); root.add(hub); return { hub, spin, side: Math.sign(x) }; });
-  const spare = tpl.clone(); spare.rotation.y = Math.PI / 2; spare.position.set(.3, 1.13, -2.27); spare.scale.setScalar(.97); body.add(spare);
+  const spare = tpl.clone(); spare.userData.spare = true; spare.rotation.y = Math.PI / 2; spare.position.set(.3, 1.13, -2.27); spare.scale.setScalar(.97); body.add(spare);
 
   /* live axles, springs and dampers */
   const axles = [AX.f, AX.r].map((z, i) => {
@@ -175,7 +176,7 @@ export function buildVehicle() {
 
   const q = new T.Quaternion(), v = V(), q2 = new T.Quaternion(); let gaugeT = 0;
   return {
-    root, body, wheels, M, lamp, parts, eye: V(.38, 1.585, -.1),
+    root, body, wheels, M, lamp, parts, springs, axles, wheel: sw, eye: V(.38, 1.585, -.1),
     /** Pose from physics: body transform, wheel compression, steering and spin. */
     pose(ph, dt) {
       root.position.copy(ph.pos).addScaledVector(v.set(0, -ph.comY, 0).applyQuaternion(ph.q), 1); root.quaternion.copy(ph.q);
@@ -188,10 +189,11 @@ export function buildVehicle() {
     lights(on, brake, rev, night, dt) {
       const h = on ? 1 : 0, L = this._l = damp(this._l ?? 0, h, 14, dt), B = brake ? 1 : 0;
       M.head.emissiveIntensity = L * 16 + .05; M.bar.emissiveIntensity = L * night * 9; M.tail.emissiveIntensity = L * 2.2 + B * 9; M.rev.emissiveIntensity = rev ? 4 : 0;
-      lamp.intensity = L * lerp(60, 420, night); glows.head.forEach(s => { s.material.opacity = L * lerp(.1, .75, night); }); glows.tail.forEach(s => { s.material.opacity = (L * .35 + B * .65) * lerp(.35, .9, night); }); glows.bar[0].material.opacity = L * night * .35;
+      lamp.intensity = L * lerp(60, 420, night); glows.head.forEach(s => { s.material.opacity = L * lerp(.1, .75, night); }); glows.tail.forEach(s => { s.material.opacity = Math.min(1, (L * .35 + B * .65) * lerp(.35, .9, night) * (LITE.on ? 2.6 : 1)); }); glows.bar[0].material.opacity = L * night * .35; for (const k in glows) for (const s of glows[k]) s.material.visible = s.material.opacity > .01;
       lamp.getWorldPosition(U.uHeadPos.value); lamp.target.getWorldPosition(U.uHeadDir.value).sub(U.uHeadPos.value).normalize(); U.uHead.value = L * night * .55;
       M.dash.emissive.setRGB(.004, .0035, .002).multiplyScalar(night * (on ? 1 : .3));
     },
+    glow(k) { for (const s of [...glows.head, ...glows.tail, ...glows.bar]) { s.userData.k ??= s.scale.x; s.scale.setScalar(s.userData.k * k); } },
     paint(c) { M.paint.color.set(c); },
     inside(yes) { gm.visible = yes; parts.glass.material.opacity = yes ? .08 : .55; glows.head.concat(glows.bar).forEach(s => { s.visible = !yes; }); },
   };

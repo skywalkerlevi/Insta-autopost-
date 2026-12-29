@@ -2,7 +2,7 @@
 // when a setting needs them and are released when it is turned off.
 import * as T from 'three';
 import { clamp, lerp, damp } from './util.js';
-import { U } from './shading.js';
+import { U, LITE } from './shading.js';
 
 const VS = 'varying vec2 vU;void main(){vU=uv;gl_Position=vec4(position.xy,0.,1.);}';
 /* exposure, contrast, saturation, warmth, tint, lift(shadow blue), vignette */
@@ -27,8 +27,9 @@ void main(){vec2 u=vU;
  c=max(c,0.);c=mix(c*12.92,1.055*pow(max(c,vec3(1e-5)),vec3(L1.w))-.055,step(.0031308,c));c+=(h(gl_FragCoord.xy+fract(tm)*61.)-.5)*(grain*.045+.004);gl_FragColor=vec4(c*(1.-fade),1.);}`);
   }
   /** q = { bloom, bloomAmount, rays, aa (0|2|4), grade, grain } */
-  setQuality(q) { this.q = q; this.w = 0; }
+  setQuality(q) { this.q = q; this.w = 0; if (LITE.on) this.sky.u.uHalo.value = q.bloom ? q.bloomAmount : 0; }
   resize(w, h) {
+    if (LITE.on) { this.w = w; this.h = h; U.uG2.value.set(1 / w, 1 / h, 0, 1); return; }
     if (this.w === w && this.h === h) return; this.w = w; this.h = h; this.dispose(); const o = { type: T.HalfFloatType, generateMipmaps: false };
     this.main = new T.WebGLRenderTarget(w, h, { ...o, samples: this.q.aa });
     if (this.q.bloom || this.q.rays) for (let i = 0, a = w, b = h; i < 5; i++) { a = Math.max(2, a >> 1); b = Math.max(2, b >> 1); this.mips.push(new T.WebGLRenderTarget(a, b, { ...o, depthBuffer: false })); }
@@ -41,7 +42,13 @@ void main(){vec2 u=vU;
     const h = dn.hour, set = clamp(1 - Math.abs(h - 18.7) / 1.5) + clamp(1 - Math.abs(h - 6.5) / 1.2) * .6, o = LOOK[kind].map((v, i) => lerp(lerp(v, LOOK.sunset[i], clamp(set) * (kind === 'sunny' ? 1 : .45)), LOOK.night[i], dn.night * .85));
     this.look = this.look.map((v, i) => damp(v, o[i], 1.1, dt));
   }
+  /** Phones: no targets at all. The grade is a few uniforms every shader applies on its way out. */
+  direct(scene, cam, o) {
+    const L = this.look, g = this.q.grade, e = o.exposure * 1.35 * (g ? L[0] : 1); if (g) { U.uG0.value.set(e * (1 + L[3] * 1.6), e * (1 + L[4] - L[3] * .1), e * (1 - L[3] * 1.9)); U.uG1.value.set(L[1], L[2], L[5], L[6]); } else { U.uG0.value.setScalar(e); U.uG1.value.set(1, 1, 0, 0); }
+    U.uG2.value.w = 1 - o.fade; this.r.setRenderTarget(null); this.r.render(scene, cam);
+  }
   render(scene, cam, o) {
+    if (LITE.on) return this.direct(scene, cam, o);
     const r = this.r, q = this.q; r.setRenderTarget(this.main); r.clear(); r.render(scene, cam); const auto = r.autoClear, su = r.shadowMap.autoUpdate; r.autoClear = false; r.shadowMap.autoUpdate = false;
     const F = this.fin.uniforms, ray = q.rays && o.sun && o.rayK > .01;
     if (this.mips.length) {

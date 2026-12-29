@@ -3,7 +3,8 @@ import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as M from './map.js';
 import { extra } from './forest.js';
-import { patch, U } from './shading.js';
+import { patch, U, LITE } from './shading.js';
+import { bakeStatic } from './lite.js';
 import { assets, tex } from './assets.js';
 import { rng, clamp, lerp } from './util.js';
 
@@ -11,13 +12,13 @@ const r = rng(77);
 function canvas(w, h, draw, repeat) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4; if (repeat) t.wrapS = t.wrapT = T.RepeatWrapping; return t; }
 const grain = (g, w, h, base, dark) => { g.fillStyle = base; g.fillRect(0, 0, w, h); for (let i = 0; i < 260; i++) { const y = r() * h, a = r() * .16; g.strokeStyle = r() < .6 ? `rgba(${dark},${a})` : `rgba(255,240,215,${a * .5})`; g.lineWidth = .5 + r() * 1.8; g.beginPath(); g.moveTo(0, y); for (let x = 0; x <= w; x += 32) g.lineTo(x, y + Math.sin(x * .02 + i) * 2.5); g.stroke(); } for (let i = 0; i < 5; i++) { const x = r() * w, y = r() * h; g.fillStyle = `rgba(${dark},.5)`; g.beginPath(); g.ellipse(x, y, 7, 3.5, 0, 0, 7); g.fill(); } };
 
-const wetStd = (o, key) => patch(new T.MeshStandardMaterial({ roughness: .9, ...o }), { key: 'st' + key, use: ['uWet'], fragHead: 'uniform float uWet;', frag: { map_fragment: '#include <map_fragment>\ndiffuseColor.rgb*=mix(1.,.6,uWet)*(.86+.28*fdNoise(vWP.xz*1.7+vWP.y*2.));', roughnessmap_fragment: 'float roughnessFactor=mix(roughness,.4,uWet);' } });
+const wetStd = (o, key) => patch(new T.MeshStandardMaterial({ roughness: .9, ...o }), { key: 'st' + key, lite: { albedo: 'c*=mix(1.,.6,uWet)*(.86+.28*texture2D(tNz,vWP.xz*.055+vWP.y*.06).r);' }, use: ['uWet'], fragHead: 'uniform float uWet;', frag: { map_fragment: '#include <map_fragment>\ndiffuseColor.rgb*=mix(1.,.6,uWet)*(.86+.28*fdNoise(vWP.xz*1.7+vWP.y*2.));', roughnessmap_fragment: 'float roughnessFactor=mix(roughness,.4,uWet);' } });
 
 export class Structures {
   constructor(scene) {
     this.scene = scene; this.group = new T.Group(); scene.add(this.group); const wood = canvas(512, 128, (g, w, h) => grain(g, w, h, '#8a7458', '40,26,14'), true), grey = canvas(512, 128, (g, w, h) => grain(g, w, h, '#8c857a', '38,34,30'), true);
     this.mat = { wood: wetStd({ map: wood }, 'w'), grey: wetStd({ map: grey }, 'w'), bark: wetStd({ map: tex('fir_trunk_d'), normalMap: tex('fir_trunk_n', false) }, 'b'), dark: wetStd({ color: '#2a2724' }, 'p'), roof: wetStd({ map: canvas(256, 256, (g, w, h) => { g.fillStyle = '#3b3a33'; g.fillRect(0, 0, w, h); for (let y = 0; y < 8; y++) for (let x = -1; x < 9; x++) { const v = 44 + r() * 34; g.fillStyle = `rgb(${v + 6},${v + 4},${v - 4})`; g.fillRect(x * 32 + (y % 2) * 16 + 1, y * 32, 30, 30 - r() * 3); g.fillStyle = 'rgba(0,0,0,.4)'; g.fillRect(x * 32 + (y % 2) * 16, y * 32 + 28, 32, 4); } for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(74,96,40,${r() * .4})`; g.beginPath(); g.arc(r() * w, r() * h, 4 + r() * 16, 0, 7); g.fill(); } }, true), side: T.DoubleSide }, 'r'), canvas: wetStd({ map: canvas(128, 128, (g, w, h) => { g.fillStyle = '#b7ab8c'; g.fillRect(0, 0, w, h); for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(${r() < .5 ? '80,70,50' : '230,220,195'},${r() * .12})`; g.fillRect(r() * w, r() * h, r() < .5 ? 1 : 14, r() < .5 ? 14 : 1); } }, true), side: T.DoubleSide }, 'c'), stone: wetStd({ map: tex('boulder_d'), normalMap: tex('boulder_n', false) }, 's'), hay: wetStd({ map: canvas(128, 128, (g, w, h) => { g.fillStyle = '#a98c4c'; g.fillRect(0, 0, w, h); for (let i = 0; i < 1400; i++) { g.strokeStyle = `rgba(${r() < .5 ? '90,66,26' : '226,200,128'},.5)`; g.beginPath(); const x = r() * w, y = r() * h; g.moveTo(x, y); g.lineTo(x + (r() - .5) * 20, y + (r() - .5) * 5); g.stroke(); } }, true) }, 'h') };
-    this.win = patch(new T.MeshStandardMaterial({ color: '#1a1712', emissive: '#ffb45e', emissiveIntensity: 0, roughness: .15 }), { key: 'pl' }); this.red = wetStd({ color: '#a83a22', side: T.DoubleSide }, 'p'); this.white = wetStd({ color: '#d9d4c6', side: T.DoubleSide }, 'p');
+    this.win = patch(new T.MeshStandardMaterial({ color: '#1a1712', emissive: '#ffb45e', emissiveIntensity: 0, roughness: .15 }), { key: 'window' }); this.red = wetStd({ color: '#a83a22', side: T.DoubleSide }, 'p'); this.white = wetStd({ color: '#d9d4c6', side: T.DoubleSide }, 'p');
     this.bridge(); this.cabin(); this.camp(); this.summit(); this.signs(); this.bench(300, 88, Math.PI);
     this.fireT = 0;
   }
@@ -79,6 +80,8 @@ export class Structures {
     const t = canvas(1024, 128, (c, a, b) => { c.fillStyle = '#20261f'; c.fillRect(0, 0, a, b); c.strokeStyle = '#e59a3c'; c.lineWidth = 5; c.strokeRect(9, 9, a - 18, b - 18); c.fillStyle = '#f2e8d0'; c.font = '700 78px "Saira Condensed",sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text.toUpperCase(), a / 2, b / 2 + 5); }), m = wetStd({ map: t }, 'w');
     for (const s of [0, Math.PI]) { const k = new T.Mesh(new T.PlaneGeometry(4.6, .575), m); k.position.set(0, 3.82, s ? -.02 : .02); k.rotation.y = s; k.castShadow = true; g.add(k); } return g;
   }
+  /** Phones: merge everything that never moves. */
+  settle() { this.solids = LITE.on ? bakeStatic(this.group, this.scene) : []; if (LITE.on) { this.lamp.visible = false; LITE.fx(this.fire.material); } }
   update(night, car) { this.win.emissiveIntensity = night * 3; this.lamp.intensity = night * 26; this.fire.material.uniforms.uA.value = .5 + night * .5; }
 }
 const uvBox = (g, w, h, d) => { const u = g.attributes.uv, n = g.attributes.normal, p = g.attributes.position, long = Math.max(w, h, d); for (let i = 0; i < u.count; i++) { const v = [p.getX(i), p.getY(i), p.getZ(i)], a = long === w ? 0 : long === h ? 1 : 2, nb = Math.abs(n.getX(i)) > .5 ? 0 : Math.abs(n.getY(i)) > .5 ? 1 : 2; let b = [0, 1, 2].find(k => k !== a && k !== nb) ?? 0; u.setXY(i, v[a] * .5, v[b] * 1.7 + .3); } return g; };

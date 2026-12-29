@@ -3,7 +3,8 @@
 import * as T from 'three';
 import * as M from './map.js';
 import { mapU, HEIGHT_GLSL } from './terrain.js';
-import { U, patch, LEAF_FRAG } from './shading.js';
+import { U, patch, LITE, LEAF_FRAG } from './shading.js';
+import { Undergrowth } from './undergrowth.js';
 import { assets, tex } from './assets.js';
 import { rng, noise, smooth, clamp, lerp } from './util.js';
 
@@ -13,6 +14,10 @@ const SP = [
   { id: 'fir_b', h: 14.6, w: 8.2, r: .2, c: 9.4, s: [1.15, 1.95] }, { id: 'fir_c', h: 15.2, w: 8.4, r: .19, c: 10, s: [1.1, 1.85] },
   { id: 'leaf_a', h: 15.4, w: 17.5, r: .3, c: 9, s: [.75, 1.3] }, { id: 'leaf_b', h: 13.8, w: 15.4, r: .27, c: 8, s: [.75, 1.35] },
   { id: 'spruce', h: 7.2, w: 5.2, r: .12, c: 2.6, s: [.55, 1.9] }];
+/* Phones: each billboard is cut close to its tree (height, half width at foot, belly and top), which saves
+   two fifths of the pixels that would only be thrown away. Measured from the baked pictures. */
+const CUT = [[0, .15, .615, .47, .969, .252], [0, .13, .599, .47, .964, .275], [0, .03, .599, .5, .909, .424], [0, .03, .583, .5, .878, .411], [0, .5, .49, .5, .995, .028]];
+export const CARD_GLSL = `const vec2 SHP[15]=vec2[15](${CUT.flatMap(c => [0, 2, 4].map(i => `vec2(${c[i].toFixed(3)},${c[i + 1].toFixed(3)})`)).join()});vec3 card(vec3 p,int k){vec2 s=SHP[k*3+int(p.y+.5)];return vec3(sign(p.x)*s.y,s.x,0.);}`;
 export const trees = []; const grid = Array.from({ length: GN * GN }, () => []), props = Array.from({ length: GN * GN }, () => []);
 const cellAt = (x, z) => clamp((z + HALF) / G | 0, 0, GN - 1) * GN + clamp((x + HALF) / G | 0, 0, GN - 1);
 export const state = { density: 1 };
@@ -69,7 +74,11 @@ export async function plant(tick) {
 const PUFF = c => `vec3 pc=transformed-vec3(0.,${c.toFixed(1)},0.);`;
 function leafMat(map, sp, alpha, key) {
   return patch(new T.MeshLambertMaterial({ map, side: T.DoubleSide, alphaTest: alpha ? .36 : 0 }), {
-    key: 'leaf' + key + (alpha ? 'a' : ''), use: ['uSunCol', 'uCar'], vertHead: 'varying float vAO;varying float vFd;',
+    key: 'leaf' + key + (alpha ? 'a' : ''), lite: { off: '1.6', vs: LEAF_LIT, head: 'varying float vFd;uniform highp vec2 uFade;uniform highp vec3 uCar;', fs: `if(vFd>uFade.x+fdHash(gl_FragCoord.xy)*uFade.y)discard;${CLEAR}vec4 tx=texture2D(map,vU);
+#ifdef LAT
+if(tx.a<LAT)discard;
+#endif
+gl_FragColor=vec4(lFin(tx.rgb*vCo*vHl*${alpha ? 'vec3(.8,.66,.62)' : FIR}),1.);` }, use: ['uSunCol', 'uCar'], vertHead: 'varying float vAO;varying float vFd;',
     vertNormal: `vec3 objectNormal=normalize(mix(normal,normalize(position-vec3(0.,${(sp.c * .82).toFixed(1)},0.)),.72));`,
     vert: `vAO=mix(.42,1.,smoothstep(.0,${(sp.w * .36).toFixed(2)},length(transformed.xz)+max(transformed.y-${sp.c.toFixed(1)},0.)*.35));`,
     vertWorld: 'float hh=max(transformed.y,0.)*.05;fdW.xyz+=fdSway(fdW.xyz,hh*hh*.55)+fdSway(fdW.xyz*7.,.018);vFd=length(instanceMatrix[3].xyz-cameraPosition);',
@@ -80,13 +89,15 @@ function leafMat(map, sp, alpha, key) {
       aomap_fragment: 'reflectedLight.indirectDiffuse*=vAO;reflectedLight.directDiffuse*=mix(.55,1.,vAO);' },
   });
 }
+/* phones light leaves at the corners of each card */
+const LEAF_LIT = 'float ls=mix(.3,1.,lShV(vSt)),lb=pow(max(dot(normalize(vWP-cameraPosition),uSunDir),0.),2.5);vHl+=vAO*(uSunL*(max(dot(vN,uSunDir),0.)*mix(.55,1.,vAO)*ls)+mix(uHemB,uHemT,vN.y*.5+.5)+vec3(1.2,1.1,.5)*uSunCol*((lb*.42+.035)*ls));';
 const FIR = 'vec3(2.2,2.2,2.1)';
 /* branches between the camera and the car thin out so the view stays clear */
 const CLEAR = 'vec3 ca=uCar+vec3(0.,.6,0.)-cameraPosition;float ct=clamp(dot(vWP-cameraPosition,ca)/max(dot(ca,ca),.01),0.,.86);if(length(vWP-cameraPosition-ca*ct)<(.45+1.5*ct)*(.55+.9*fdHash(gl_FragCoord.xy+.5)))discard;';
-const FADE = { value: new T.Vector2(110, 14) };
+export const FADE = { value: new T.Vector2(110, 14) };
 function woodMat(map, nmap, key, gain = 1) {
   return patch(new T.MeshLambertMaterial({ map, normalMap: nmap ?? null }), {
-    key: 'wood' + key + gain, use: ['uWet'], vertHead: 'varying float vFd;varying float vHy;', vert: 'vHy=transformed.y;',
+    key: 'wood' + key + gain, lite: { off: '.5', head: 'varying float vFd,vHy;uniform highp vec2 uFade;', pre: 'if(vFd>uFade.x+fdHash(gl_FragCoord.xy)*uFade.y)discard;', albedo: `c*=${gain.toFixed(1)}*mix(1.,.6,uWet*.8)*mix(.6,1.,smoothstep(0.,1.2,vHy));` }, use: ['uWet'], vertHead: 'varying float vFd;varying float vHy;', vert: 'vHy=transformed.y;',
     vertWorld: 'float hh=max(transformed.y,0.)*.05;fdW.xyz+=fdSway(fdW.xyz,hh*hh*.55);vFd=length(instanceMatrix[3].xyz-cameraPosition);', u: { uFade: FADE },
     fragHead: 'varying float vFd;varying float vHy;uniform vec2 uFade;uniform float uWet;',
     frag: { alphatest_fragment: 'if(vFd>uFade.x+fdHash(gl_FragCoord.xy)*uFade.y)discard;', map_fragment: '#include <map_fragment>\ndiffuseColor.rgb*=' + gain.toFixed(1) + '*mix(1.,.6,uWet*.8)*mix(.6,1.,smoothstep(0.,1.2,vHy));' },
@@ -94,7 +105,7 @@ function woodMat(map, nmap, key, gain = 1) {
 }
 function stoneMat(name) {
   return patch(new T.MeshStandardMaterial({ map: tex(name + '_d'), normalMap: tex(name + '_n', false), roughness: .92 }), {
-    key: 'stone' + (name === 'boulder' ? 1 : 0), use: ['uWet'], fragHead: 'uniform float uWet;varying float vUpN;', vertHead: 'varying float vUpN;', vertWorld: 'vUpN=normalize(mat3(instanceMatrix)*objectNormal).y;',
+    key: 'stone' + (name === 'boulder' ? 1 : 0), lite: { off: '.7', albedo: `c*=mix(1.,.55,uWet);${name === 'boulder' ? 'vec4 mz=texture2D(tNz,vWP.xz*.09);c=mix(c,vec3(.055,.075,.022)*(.6+mz.g),smoothstep(.35,.85,vN.y+mz.r*.6-.35)*.7);' : ''}` }, use: ['uWet'], fragHead: 'uniform float uWet;varying float vUpN;', vertHead: 'varying float vUpN;', vertWorld: 'vUpN=normalize(mat3(instanceMatrix)*objectNormal).y;',
     frag: { map_fragment: `#include <map_fragment>\ndiffuseColor.rgb*=mix(1.,.55,uWet);${name === 'boulder' ? 'float ms=smoothstep(.35,.85,vUpN+fdNoise(vWP.xz*2.3)*.6-.35);diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.055,.075,.022)*(.6+fdNoise(vWP.xz*19.)),ms*.7);' : ''}`, roughnessmap_fragment: 'float roughnessFactor=mix(roughness,.42,uWet);' },
   });
 }
@@ -128,12 +139,19 @@ export class Forest {
   }
   inst(g, m, n, cast) { const i = new T.InstancedMesh(g, m, n); i.count = 0; i.castShadow = cast; i.receiveShadow = true; i.frustumCulled = false; i.instanceMatrix.setUsage(T.DynamicDrawUsage); i.setColorAt(0, new T.Color(1, 1, 1)); i.instanceColor.setUsage(T.DynamicDrawUsage); this.scene.add(i); return i; }
   setQuality(q) {
+    if (LITE.on) {
+      const p = this.lv = q.vegetation; state.density = [.7, .85, 1][p]; this.R0 = [0, 0, 8][p]; this.RM = [9, 12, 15][p]; this.R1 = [28, 36, 46][p]; this.propR = [45, 60, 80][p]; this.span = 0; this.shadowTrees = false; FADE.value.set(this.R1, this.R1 * .14); this.last.set(1e9, 0, 0); this.under.setQuality(p);
+      this.cells.forEach(c => { c.userData.n = c.userData.order.filter(v => v < state.density).length; c.geometry.instanceCount = c.userData.n; }); return;
+    }
     state.density = [.62, .85, 1][q.preset]; this.R0 = [0, 13, 26][q.preset]; this.RM = [17, 38, 60][q.preset]; this.R1 = [42, 74, 108][q.preset]; this.span = [0, 34, 52, 68][q.shadows]; FADE.value.set(this.R1, this.R1 * .14); this.last.set(1e9, 0, 0);
     this.propR = [70, 120, 170][q.preset]; const veg = q.vegetation;
     for (const f of this.fields) { const [n, W] = f.lod[veg]; f.mesh.geometry.instanceCount = n; f.mesh.visible = n > 0; const s = Math.ceil(Math.sqrt(n)); f.u.uW.value = W; f.u.uSide.value = s; }
     this.cells.forEach(c => { c.geometry.instanceCount = c.userData.order.filter(p => p < state.density).length; });
     this.shadowTrees = q.shadows > 0;
   }
+
+  /** Phones that still run late lose the furthest plants and model trees first. */
+  setTrim(t) { const k = [1, .85, .7, .55][t], p = this.lv; this.under.trim = [1, .65, .4, .22][t]; this.under.at.set(1e9, 0, 0); this.R1 = [28, 36, 46][p] * k; this.RM = [9, 12, 15][p] * k; FADE.value.set(this.R1, this.R1 * .14); this.last.set(1e9, 0, 0); }
 
   /* ---- billboards baked from the real models ---- */
   bake() {
@@ -157,19 +175,21 @@ export class Forest {
     r.setRenderTarget(old); r.autoClear = ac; r.setClearColor(cc, ca);
   }
   makeFar() {
-    const S = 192, n = M.SIZE / S, B = Array.from({ length: n * n }, () => []); trees.forEach(t => B[clamp((t.z + HALF) / S | 0, 0, n - 1) * n + clamp((t.x + HALF) / S | 0, 0, n - 1)].push(t));
-    const quad = new T.PlaneGeometry(1, 1); quad.translate(0, .5, 0);
+    const S = LITE.on ? 256 : 192, n = M.SIZE / S;  this.dims = SP.map(s => `vec2(${s.w.toFixed(1)},${s.h.toFixed(1)})`).join(); const B = Array.from({ length: n * n }, () => []); trees.forEach(t => B[clamp((t.z + HALF) / S | 0, 0, n - 1) * n + clamp((t.x + HALF) / S | 0, 0, n - 1)].push(t));
+    const quad = new T.PlaneGeometry(1, LITE.on ? 2 : 1, 1, LITE.on ? 2 : 1); quad.translate(0, LITE.on ? 1 : .5, 0);
     this.farMat = patch(new T.MeshLambertMaterial({ side: T.DoubleSide }), {
-      key: 'farTree', use: ['uSunCol'], u: { tC: { value: this.atlas.texture }, tNn: { value: this.atlasN.texture }, uFade: FADE },
-      vertHead: `attribute vec4 aP;attribute vec3 aD;varying vec2 vU;varying float vT,vK;varying float vFd;varying vec3 vR,vF;varying float vHt;
+      key: 'farTree', lite: { vhead: `uniform vec2 uFade;${CARD_GLSL}`, head: `uniform sampler2D tC,tNn;uniform highp vec2 uFade;varying vec2 vAt;varying float vT,vFd,vHt;varying vec3 vR,vFw;`, fs: `vec4 tc=texture2D(tC,vAt);if(tc.a*(1.+min(vFd,500.)*.0018)<.45||vFd<uFade.x+fdHash(gl_FragCoord.xy)*uFade.y)discard;
+vec3 c=tc.rgb*tc.rgb*mix(vec3(.72,.8,.7),vec3(1.2,1.12,.85),vT)*mix(.62,1.,smoothstep(.1,.6,vHt)),nt=texture2D(tNn,vAt).xyz*2.-1.,n=normalize(vR*nt.x+vec3(0.,nt.y,0.)+vFw*nt.z);float b=pow(max(dot(-vFw,uSunDir),0.),2.5);
+gl_FragColor=vec4(lFin(c*(uSunL*max(dot(n,uSunDir),0.)+mix(uHemB,uHemT,n.y*.5+.5)+vHl+vec3(1.2,1.1,.5)*uSunCol*((b*.42+.035)*.6*smoothstep(.15,.5,vHt)))),1.);` }, use: ['uSunCol'], u: { tC: { value: this.atlas.texture }, tNn: { value: this.atlasN.texture }, uFade: FADE },
+      vertHead: `attribute vec4 aP;attribute vec3 aD;varying vec2 vAt;varying float vT,vK;varying float vFd;varying vec3 vR,vFw;varying float vHt;
 const vec2 DIM[5]=vec2[5](${SP.map(s => `vec2(${s.w.toFixed(1)},${s.h.toFixed(1)})`).join()});`,
-      vertWorld: `vec3 to=cameraPosition-aP.xyz;vFd=length(to);vec3 f=normalize(vec3(to.x,0.,to.z));vec3 rt=vec3(f.z,0.,-f.x);int k=int(aD.y+.5);vec2 dm=DIM[k]*aP.w;
- vec3 hh=vec3(0.);fdW=vec4(aP.xyz+rt*position.x*dm.x+vec3(0.,position.y*dm.y,0.)+fdSway(aP.xyz,position.y*position.y*.16),1.);if(vFd<uFade.x-1.)fdW.xyz=vec3(0.,-999.,0.);
- float an=atan(f.x,f.z)-aD.x;float v=mod(floor(an/6.28318*8.+.5),8.);vU=vec2((v+clamp(position.x+.5,.004,.996))/8.,(aD.y+clamp(position.y,.002,.998))/5.);vT=aD.z;vR=rt;vF=f;vHt=position.y;vK=aD.y;`.replace('uniform', ''),
-      fragHead: 'uniform sampler2D tC,tNn;uniform vec2 uFade;uniform vec3 uSunCol;varying vec2 vU;varying float vT,vK;varying float vFd;varying vec3 vR,vF;varying float vHt;',
+      vertWorld: `${LITE.on ? 'vec3 pp=card(position,int(aD.y+.5));' : 'vec3 pp=position;'}vec3 to=cameraPosition-aP.xyz;vFd=length(to);vec3 f=normalize(vec3(to.x,0.,to.z));vec3 rt=vec3(f.z,0.,-f.x);int k=int(aD.y+.5);vec2 dm=DIM[k]*aP.w;
+ vec3 hh=vec3(0.);fdW=vec4(aP.xyz+rt*pp.x*dm.x*(1.+${LITE.on ? '.8*smoothstep(150.,700.,vFd)' : '0.'})+vec3(0.,pp.y*dm.y,0.)+fdSway(aP.xyz,pp.y*pp.y*.16),1.);if(vFd<uFade.x-1.)fdW.xyz=vec3(0.,-999.,0.);
+ float an=atan(f.x,f.z)-aD.x;float v=mod(floor(an/6.28318*8.+.5),8.);vAt=vec2((v+clamp(pp.x+.5,.004,.996))/8.,(aD.y+clamp(pp.y,.002,.998))/5.);vT=aD.z;vR=rt;vFw=f;vHt=pp.y;vK=aD.y;`.replace('uniform', ''),
+      fragHead: 'uniform sampler2D tC,tNn;uniform vec2 uFade;uniform vec3 uSunCol;varying vec2 vAt;varying float vT,vK;varying float vFd;varying vec3 vR,vFw;varying float vHt;',
       frag: {
-        map_fragment: `vec4 tc=texture2D(tC,vU);float al=tc.a*(1.+min(vFd,500.)*.0018);if(al<.45||vFd<uFade.x+fdHash(gl_FragCoord.xy)*uFade.y)discard;diffuseColor.rgb=tc.rgb*tc.rgb*mix(vec3(.72,.8,.7),vec3(1.2,1.12,.85),vT)*mix(.62,1.,smoothstep(.1,.6,vHt));`,
-        normal_fragment_begin: 'vec3 nt=texture2D(tNn,vU).xyz*2.-1.;vec3 nw=normalize(vR*nt.x+vec3(0.,1.,0.)*nt.y+vF*nt.z);vec3 normal=normalize((viewMatrix*vec4(nw,0.)).xyz);vec3 nonPerturbedNormal=normal;',
+        map_fragment: `vec4 tc=texture2D(tC,vAt);float al=tc.a*(1.+min(vFd,500.)*.0018);if(al<.45||vFd<uFade.x+fdHash(gl_FragCoord.xy)*uFade.y)discard;diffuseColor.rgb=tc.rgb*tc.rgb*mix(vec3(.72,.8,.7),vec3(1.2,1.12,.85),vT)*mix(.62,1.,smoothstep(.1,.6,vHt));`,
+        normal_fragment_begin: 'vec3 nt=texture2D(tNn,vAt).xyz*2.-1.;vec3 nw=normalize(vR*nt.x+vec3(0.,1.,0.)*nt.y+vFw*nt.z);vec3 normal=normalize((viewMatrix*vec4(nw,0.)).xyz);vec3 nonPerturbedNormal=normal;',
         lights_fragment_end: LEAF_FRAG.lights_fragment_end.replace('*vAO', '*.6*smoothstep(.15,.5,vHt)'),
       },
       done: s => { s.vertexShader = s.vertexShader.replace('attribute vec4 aP;', 'uniform vec2 uFade;attribute vec4 aP;'); },
@@ -179,12 +199,13 @@ const vec2 DIM[5]=vec2[5](${SP.map(s => `vec2(${s.w.toFixed(1)},${s.h.toFixed(1)
       const p = new Float32Array(list.length * 4), d = new Float32Array(list.length * 3); let lo = 1e9, hi = -1e9;
       list.forEach((t, i) => { p.set([t.x, t.y, t.z, t.s], i * 4); d.set([t.rot, t.k, t.tint], i * 3); lo = Math.min(lo, t.y); hi = Math.max(hi, t.y + 30); });
       g.setAttribute('aP', new T.InstancedBufferAttribute(p, 4)); g.setAttribute('aD', new T.InstancedBufferAttribute(d, 3)); g.instanceCount = list.length;
-      const m = new T.Mesh(g, this.farMat), x = (c % n + .5) * S - HALF, z = ((c / n | 0) + .5) * S - HALF; g.boundingSphere = new T.Sphere(new T.Vector3(x, (lo + hi) / 2, z), Math.hypot(S * .72, (hi - lo) / 2)); m.userData.order = list.map(t => t.pr); m.receiveShadow = false; if (list.length) this.scene.add(m); return m;
+      const m = new T.Mesh(g, this.farMat), x = (c % n + .5) * S - HALF, z = ((c / n | 0) + .5) * S - HALF; g.boundingSphere = new T.Sphere(new T.Vector3(x, (lo + hi) / 2, z), Math.hypot(S * .72, (hi - lo) / 2)); m.userData.order = list.map(t => t.pr); if (LITE.on) { m.position.set(x, 0, z); g.boundingSphere.center.set(0, (lo + hi) / 2, 0); m.renderOrder = 2; } m.receiveShadow = false; if (list.length) this.scene.add(m); return m;
     });
   }
 
   /* ---- undergrowth ---- */
   makeFields() {
+    if (LITE.on) { this.under = new Undergrowth(this.scene); this.fields = this.under.meshes.map(mesh => ({ mesh })); return; }
     const P = assets.geo; this.fields = [];
     /* lod: [count, patch size] for low, medium, high vegetation */
     const add = (g, map, o) => {
@@ -219,8 +240,11 @@ float hs(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p
   }
 
   /* ---- detail lists around the camera ---- */
-  update(cam, focus) {
-    if (++this.tick % 6 && this.last.distanceTo(cam.position) < 5) return; this.last.copy(cam.position);
+  update(cam, focus, dt) {
+    if (LITE.on) this.under.update(cam, dt);
+    if (++this.tick % (LITE.on ? 3 : 6) && this.last.distanceTo(cam.position) < 5) return;
+    if (LITE.on) for (const c of this.cells) { const d = Math.max(Math.abs(c.position.x - cam.position.x), Math.abs(c.position.z - cam.position.z)) - 128; c.geometry.instanceCount = Math.ceil(c.userData.n * (d > 480 ? .22 : d > 230 ? .36 : d > 90 ? .62 : 1)); }
+ this.last.copy(cam.position);
     this.tmp.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); this.fr.setFromProjectionMatrix(this.tmp); const c = cam.position, sph = this.sph ??= new T.Sphere();
     const n = this.sets.map(() => [0, 0, 0]), more = this.sets.map(() => []), R = this.R1 * 1.16, pn = { boulder: [0, 0], log: [0, 0], stump: [0, 0], branch: [0, 0] }, PR = this.propR, RR = Math.max(R, PR);
     const i0 = clamp((c.x - RR + HALF) / G | 0, 0, GN - 1), i1 = clamp((c.x + RR + HALF) / G | 0, 0, GN - 1), j0 = clamp((c.z - RR + HALF) / G | 0, 0, GN - 1), j1 = clamp((c.z + RR + HALF) / G | 0, 0, GN - 1);
@@ -228,13 +252,13 @@ float hs(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p
       for (const t of grid[j * GN + i]) {
         if (t.pr >= state.density) continue; const d = Math.hypot(t.x - c.x, t.z - c.z); if (d > R) continue;
         const shadow = this.shadowTrees && Math.hypot(t.x - focus.x, t.z - focus.z) < this.span; sph.center.set(t.x, t.y + 8 * t.s, t.z); sph.radius = 9 * t.s; if (!shadow && !this.fr.intersectsSphere(sph)) continue;
-        const l = d < this.R0 ? 0 : d < this.RM ? 1 : 2, set = this.sets[t.k][LODS[l]], k = n[t.k][l]; if (k >= set[0].instanceMatrix.count) continue; n[t.k][l]++; if (l < 2 && shadow) more[t.k].push(t);
+        const l = d < this.R0 && (!LITE.on || t.k > 1 && t.k < 4) ? 0 : d < this.RM ? 1 : 2, set = this.sets[t.k][LODS[l]], k = n[t.k][l]; if (k >= set[0].instanceMatrix.count) continue; n[t.k][l]++; if (l < 2 && shadow) more[t.k].push(t);
         this.tmp.compose(this.v.set(t.x, t.y, t.z), this.q.setFromAxisAngle(UP, t.rot), this.sv.set(t.s, t.s * (.92 + t.tint * .16), t.s)); this.col.setRGB(lerp(.72, 1.2, t.tint), lerp(.8, 1.12, t.tint), lerp(.7, .85, t.tint));
         for (const m of set) { m.setMatrixAt(k, this.tmp); m.setColorAt(k, this.col); }
       }
       for (const t of props[j * GN + i]) {
         const d = Math.hypot(t.x - c.x, t.z - c.z), vis = t.s > 1.4 ? PR : PR * (.3 + t.s * .35); if (d > vis) continue; sph.center.set(t.x, t.y, t.z); sph.radius = 2 * t.s; if (d > 30 && !this.fr.intersectsSphere(sph)) continue;
-        const S = this.props[t.k], l = d < 14 + t.s * 12 || !S.far ? 0 : 1, m = l ? S.far : S.near, k = pn[t.k][l]; if (k >= m.instanceMatrix.count) continue; pn[t.k][l]++;
+        const S = this.props[t.k], l = d < (LITE.on ? 5 + t.s * 5 : 14 + t.s * 12) || !S.far ? 0 : 1, m = l ? S.far : S.near, k = pn[t.k][l]; if (k >= m.instanceMatrix.count) continue; pn[t.k][l]++;
         this.tmp.compose(this.v.set(t.x, t.y, t.z), this.q.setFromEuler(this.e.set(t.tilt, t.rot, t.tilt * .7)), this.sv.set(t.s, t.s * t.sy, t.s)); m.setMatrixAt(k, this.tmp); m.setColorAt(k, this.col.setScalar(t.tint));
       }
     }
