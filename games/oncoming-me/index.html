@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Oncoming Me</title>
-<meta name="claude:search" content="Oncoming Me is a 3D arcade racing game played in the browser. You drive eight laps of a seaside expressway from dawn to night, and every lap you finish comes back at you as oncoming traffic on the exact line you drove. Dodge your past selves, play chicken for boost and beat the clock. Low-poly racer, time trial, driving game, ghost racing.">
+<meta name="claude:search" content="Oncoming Me is a 3D arcade racing game played in the browser. You drive eight laps of a seaside expressway from dawn to night, and every lap you finish comes back at you as oncoming traffic on the exact line you drove. Dodge your past selves, play chicken for boost and beat the clock. Realistic seaside town and lighting. Racer, time trial, driving game, ghost racing.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@600;800;900&display=swap">
 <style>
@@ -14,7 +14,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
 [hidden]{display:none!important}
 .sign{background:var(--sign);border:3px solid #fff;border-radius:12px;box-shadow:0 0 0 3px var(--sign)}
 button{font:800 20px/1 Overpass,Arial,sans-serif;color:#10131a;background:var(--go);border:0;border-radius:10px;min-height:52px;padding:4px 26px 0;cursor:pointer}
-button:hover{background:#ffe06a}button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+button:hover{background:#ffe06a}button:disabled{opacity:.6;cursor:default}button:focus-visible{outline:3px solid #fff;outline-offset:3px}
 button.quiet{background:none;color:#fff;border:2px solid #fff}button.quiet:hover{background:#fff3}
 #hud{position:fixed;inset:0;pointer-events:none;padding:max(14px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
 #clock{position:absolute;padding:8px 14px 5px;line-height:1.1}
@@ -40,6 +40,7 @@ h1{font:900 clamp(38px,7vw,58px)/1 Overpass,Arial,sans-serif;margin:0 0 10px;let
 h2{font:900 34px/1.05 Overpass,Arial,sans-serif;margin:0 0 8px}
 p{margin:0 0 14px}
 .keys{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;margin:0 0 18px;font-size:16px}.keys dt{font-weight:800}.keys dd{margin:0}
+.credit{margin:12px 0 0;font-size:13px}.credit a{color:inherit}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 #end{top:50%;transform:translateY(-50%);width:480px;max-height:calc(100vh - 24px);overflow:auto;touch-action:pan-y}
 #total{font:900 62px/1 Overpass,Arial,sans-serif;font-variant-numeric:tabular-nums}
@@ -75,7 +76,8 @@ p{margin:0 0 14px}
   <p>Eight laps, dawn to night. Every lap you finish turns around and drives back at you, on the exact line you took.</p>
   <dl class="keys kb"><dt>← →</dt><dd>Steer (the gas is automatic)</dd><dt>↓</dt><dd>Slide through tight corners</dd><dt>Space</dt><dd>Boost. Near misses fill it</dd></dl>
   <dl class="keys tc"><dt>Left thumb</dt><dd>Steer (the gas is automatic)</dd><dt>Right thumb</dt><dd>Slide in corners, or boost. Near misses fill it</dd></dl>
-  <div class="row"><button id="go">Drive</button><span id="best"></span></div>
+  <div class="row"><button id="go" disabled>Loading</button><span id="best"></span></div>
+  <p class="credit">Car: "Car Concept" by Eric Chadwick / DGG, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, modified</p>
 </section>
 <section id="end" class="panel sign" hidden>
   <h2 id="verdict"></h2><div id="total"></div><p id="note" style="margin:6px 0 0"></p><div id="bars"></div>
@@ -83,6 +85,8 @@ p{margin:0 0 14px}
 </section>
 <section id="pause" class="panel sign" hidden><h2>Paused</h2><p class="kb">R restarts at any time. M mutes.</p><div class="row"><button id="resume">Resume</button><button id="restart" class="quiet">Restart</button></div></section>
 <script src="three.iife.js"></script>
+<script src="assets.js"></script>
+<script src="world.js"></script>
 <script src="game.js"></script>
 </body>
 </html>
